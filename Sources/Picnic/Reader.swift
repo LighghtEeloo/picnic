@@ -1,0 +1,483 @@
+import AVFoundation
+import AppKit
+import Observation
+import PicnicCore
+
+@MainActor @Observable
+final class RevealedLines {
+    private var ids = Set<Int>()
+    private(set) var focusedID: Int?
+
+    func contains(_ id: Int) -> Bool { ids.contains(id) }
+
+    func toggle(_ id: Int) {
+        focusedID = id
+        if !ids.insert(id).inserted { ids.remove(id) }
+    }
+
+    // Keep a filtered-out sentence as a position, not an actionable selection.
+    func move(in ordered: [Line], kinds: Set<Line.Kind>, forward: Bool) {
+        let step = forward ? 1 : -1
+        var index = ordered.firstIndex { $0.order == focusedID } ?? (forward ? -1 : ordered.count)
+        index += step
+        while ordered.indices.contains(index) {
+            let line = ordered[index]
+            if kinds.contains(line.kind) {
+                focusedID = line.order
+                return
+            }
+            index += step
+        }
+    }
+}
+
+@MainActor @Observable
+final class Reader {
+    private enum Source { case settingsPage, still, camera(CameraOption) }
+    enum Sheet: String, Identifiable {
+        case inspect, previous, settings
+        var id: String { rawValue }
+    }
+
+    var sheet: Sheet?
+    var notice: String?
+    var showNotes = true
+    private(set) var immersive = false
+    var visibleKinds: Set<Line.Kind> {
+        didSet { defaults.set(visibleKinds.map(\.rawValue), forKey: "visibleKinds") }
+    }
+    private(set) var devices: [CameraOption] = []
+    private(set) var requestingCamera = false
+    private(set) var cameraMessage: String?
+    var autoPreview: Bool {
+        didSet { defaults.set(autoPreview, forKey: "autoPreview") }
+    }
+    var selection = Frame.full { didSet { if selection != oldValue { revokeApproval() } } }
+    var region = Region.spread { didSet { if region != oldValue { revokeApproval() } } }
+    private var source: Source = .settingsPage
+    private(set) var frame: CGImage? = Example.image
+    private(set) var pending: CGImage?
+    private(set) var shot: CGImage?
+    private(set) var lastImage: CGImage?
+    private(set) var lines: [Line] = Example.lines
+    private(set) var silent = false
+    private(set) var failure: String?
+    private(set) var revealed = RevealedLines()
+    private(set) var busy = false
+    private(set) var previous = false
+    private(set) var timings = ""
+    private(set) var entries: [PageStore.Entry] = []
+    private(set) var selectedEntry: PageStore.Entry?
+    private(set) var savedRegion: Region?
+    private(set) var openingPage = false
+    private(set) var settings: AgySettings
+    var readingOrder: ReadingOrder {
+        didSet { defaults.set(try? JSONEncoder().encode(readingOrder), forKey: "readingOrder") }
+    }
+
+    var orderedLines: [Line] { readingOrder.arrange(lines) }
+
+    private let store: PageStore
+    private let makeTranslator: (AgySettings, ReadingOrder) -> any Translator
+    private let camera: any CameraInput
+    let cameraPreferences: CameraPreferences
+    private(set) var recentCameraName: String?
+    private var didStart = false
+    private var connection = UUID()
+    private var turns = 0
+    private var confirmed = false
+    private var request: Task<Void, Never>?
+    private var ticket = UUID()
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard, camera: any CameraInput = Camera(),
+         store: PageStore = PageStore(),
+         makeTranslator: @escaping (AgySettings, ReadingOrder) -> any Translator = {
+             AgyTranslator(settings: $0, readingOrder: $1)
+         }) {
+        self.defaults = defaults
+        self.camera = camera
+        self.store = store
+        self.makeTranslator = makeTranslator
+        visibleKinds = Set(defaults.stringArray(forKey: "visibleKinds")?.compactMap(Line.Kind.init(rawValue:))
+                           ?? Line.Kind.allCases)
+        autoPreview = defaults.object(forKey: "autoPreview") as? Bool ?? true
+        cameraPreferences = CameraPreferences(defaults: defaults)
+        recentCameraName = cameraPreferences.name
+        settings = defaults.data(forKey: "agySettings")
+            .flatMap { try? JSONDecoder().decode(AgySettings.self, from: $0) } ?? AgySettings()
+        readingOrder = defaults.data(forKey: "readingOrder")
+            .flatMap { try? JSONDecoder().decode(ReadingOrder.self, from: $0) } ?? ReadingOrder()
+    }
+
+    func saveSettings(_ value: AgySettings) {
+        guard !busy, (try? value.arguments()) != nil else { return }
+        if value != settings {
+            defaults.set(try? JSONEncoder().encode(value), forKey: "agySettings")
+            settings = value
+            revokeApproval()
+        }
+        sheet = nil
+    }
+
+    var isSettingsPage: Bool { if case .settingsPage = source { true } else { false } }
+    var device: CameraOption? { if case let .camera(device) = source { device } else { nil } }
+    var framing: Bool { !isSettingsPage && shot == nil && pending == nil && frame != nil }
+    var visible: CGImage? { pending ?? shot ?? frame }
+    var readingPageVisible: Bool { pending == nil && (isSettingsPage || shot != nil) }
+    var canToggleImmersion: Bool { readingPageVisible && canSwitch && failure == nil }
+    private var idle: Bool { !busy && !openingPage && !requestingCamera && sheet == nil && notice == nil }
+    var canSwitch: Bool { idle && pending == nil }
+    var canPerformPrimary: Bool { idle && !isSettingsPage && savedRegion == nil && visible != nil }
+    var canTranslate: Bool { canPerformPrimary && pending == nil }
+    var hasText: Bool { !lines.isEmpty || silent }
+    var readyForNext: Bool { savedRegion == nil && device != nil && shot != nil && !busy && failure == nil }
+    var primaryTitle: String {
+        if pending != nil { return "确认并送译" }
+        if readyForNext { return "下一页取景" }
+        if shot == nil { return "翻译选区" }
+        return failure == nil ? "重新翻译" : "重试本页"
+    }
+
+    func primaryAction(from event: NSEvent? = nil) {
+        guard canPerformPrimary else { return }
+        // One physical press must never both capture the crop and approve it.
+        if let event, event.type == .keyDown {
+            guard !event.isARepeat, !(event.window is NSPanel),
+                  !(event.window?.firstResponder is NSTextView) else { return }
+        }
+        if pending != nil { approve() }
+        else if readyForNext { reframe() }
+        else { translate() }
+    }
+
+    func toggleImmersion() {
+        guard canToggleImmersion else { return }
+        immersive.toggle()
+    }
+
+    func startPreviewIfNeeded() {
+        guard !didStart else { return }
+        didStart = true
+        // Startup can reuse a grant, but only a manual connection may ask for one.
+        guard camera.authorization == .authorized else { return }
+        if autoPreview && isSettingsPage && canSwitch { startAuthorizedPreview(nil) }
+        else { refreshCameras() }
+    }
+
+    // Refreshing the menu must never prompt for access or start a session.
+    func refreshCameras() {
+        devices = camera.authorization == .authorized ? camera.discover(preferredID: cameraPreferences.id) : []
+    }
+
+    func connect(_ selection: CameraOption? = nil) async {
+        guard !Task.isCancelled, canSwitch else { return }
+        guard let status = camera.authorization else {
+            cameraMessage = "当前程序缺少相机用途说明，请打开打包好的 Picnic.app。"
+            return
+        }
+        let prior = connection
+        let allowed: Bool
+        switch status {
+        case .authorized: allowed = true
+        case .notDetermined:
+            requestingCamera = true
+            allowed = await camera.requestAccess()
+            requestingCamera = false
+        default: allowed = false
+        }
+        // A late permission reply must not reopen a closed window or replace a new source.
+        guard !Task.isCancelled, connection == prior, canSwitch else { return }
+        guard allowed else {
+            devices = []
+            cameraMessage = "请在「系统设置 → 隐私与安全性 → 相机」中允许 Picnic 使用相机。"
+            return
+        }
+        startAuthorizedPreview(selection)
+    }
+
+    private func startAuthorizedPreview(_ selection: CameraOption?) {
+        devices = camera.discover(preferredID: cameraPreferences.id)
+        let chosen: CameraOption?
+        if let selection {
+            chosen = devices.first { $0.id == selection.id }
+        } else {
+            chosen = cameraPreferences.preferred(in: devices)
+        }
+        guard let device = chosen else {
+            if devices.isEmpty {
+                cameraMessage = "未找到相机。请检查设备后重新连接。"
+            } else if cameraPreferences.id != nil || selection != nil {
+                cameraMessage = "相机离线或无法唯一识别。请重试，或从下拉菜单中切换设备。"
+            } else {
+                cameraMessage = "有多台可用相机，请从下拉菜单中选择一台。"
+            }
+            return
+        }
+        replaceSource(.camera(device))
+        turns = cameraPreferences.turns(for: device.id)
+        let key = connection
+        camera.start(id: device.id, initialTurns: turns) { [weak self] image, angle in
+            Task { @MainActor in
+                guard let self, key == self.connection else { return }
+                guard let image else { self.disconnect(); return }
+                guard angle == self.turns else { return }
+                if self.frame == nil {
+                    self.cameraPreferences.remember(device)
+                    self.recentCameraName = device.name
+                }
+                if let old = self.frame, old.width != image.width || old.height != image.height {
+                    self.revokeApproval()
+                }
+                self.frame = image
+            }
+        }
+    }
+
+    private func disconnect() {
+        if shot == nil {
+            end()
+        } else {
+            // Keep a readable frozen page even if its camera disappears.
+            releaseSource()
+            source = .still
+        }
+        cameraMessage = "相机已断开或不可用。请重新连接，或从相机下拉菜单中切换设备。"
+    }
+
+    func openPhoto(_ url: URL) async {
+        let key = connection
+        let image = await Task.detached {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return Frame.load(url)
+        }.value
+        guard key == connection, canSwitch else { return }
+        guard let image else { notice = "无法读取图片，请换一张试试。"; return }
+        replaceSource(.still, frame: image)
+    }
+
+    func rotate() {
+        guard framing, let image = frame else { return }
+        selection = Frame.full
+        confirmed = false
+        turns = (turns + 1) % 4
+        if let device {
+            cameraPreferences.save(turns: turns, for: device.id)
+            frame = nil
+            camera.rotate(turns)
+        } else {
+            let key = connection
+            frame = nil
+            Task {
+                let rotated = await Task.detached { Frame.rotate(image, turns: 1) }.value
+                if key == connection { frame = rotated }
+            }
+        }
+    }
+
+    func reframe() {
+        guard canSwitch, savedRegion == nil, frame != nil else { return }
+        immersive = false
+        previous = hasText
+        selectedEntry = nil
+        shot = nil
+        failure = nil
+        timings = ""
+    }
+
+    func translate() {
+        guard canTranslate else { return }
+        immersive = false
+        guard let crop = shot ?? frame.flatMap({ Frame.crop($0, to: selection) }) else {
+            notice = "选区太小，请重新框选。"; return
+        }
+        if confirmed { send(crop) }
+        else { pending = crop }
+    }
+
+    func cancelPreview() { pending = nil }
+
+    private func revokeApproval() {
+        confirmed = false
+        pending = nil
+    }
+
+    private func approve() {
+        guard let pending else { return }
+        confirmed = true
+        self.pending = nil
+        send(pending)
+    }
+
+    private func send(_ image: CGImage) {
+        shot = image
+        selectedEntry = nil
+        previous = hasText
+        failure = nil
+        timings = ""
+        busy = true
+        ticket = UUID()
+        let id = ticket, mode = region
+        let translator = makeTranslator(settings, readingOrder)
+        let start = ContinuousClock.now
+        request = Task { [weak self] in
+            do {
+                guard let png = await Task.detached(priority: .userInitiated, operation: { Frame.png(image) }).value
+                else { throw TranslationError.incomplete }
+                try Task.checkCancellation()
+                let page = try await translator.translate(png: png, region: mode) { [weak self] line in
+                    await self?.append(line, id: id, start: start)
+                }
+                guard let self, self.ticket == id else { return }
+                if page == .silent {
+                    self.lastImage = image
+                    self.lines = []
+                    self.previous = false
+                    self.silent = true
+                    self.revealed = RevealedLines()
+                }
+                self.timings += "完成 " + Self.elapsed(start)
+                // Persist only a complete reply, using the exact uploaded PNG, never the live frame.
+                let entry = try? await self.store.save(png: png, page: page, region: mode)
+                guard self.ticket == id else { return }
+                if let entry {
+                    self.selectedEntry = entry
+                    self.entries.removeAll { $0.id == entry.id }
+                    self.entries.insert(entry, at: 0)
+                } else {
+                    self.timings += "  ·  未能保存到本机"
+                }
+                self.busy = false
+                self.request = nil
+            } catch {
+                guard let self, self.ticket == id else { return }
+                self.failure = (error as? TranslationError)?.rawValue ?? "请求中断。"
+                self.busy = false
+                self.request = nil
+            }
+        }
+    }
+
+    private static func elapsed(_ start: ContinuousClock.Instant) -> String {
+        let duration = start.duration(to: .now).components
+        return String(format: "%.1f 秒", Double(duration.seconds) + Double(duration.attoseconds) / 1e18)
+    }
+
+    private func append(_ line: Line, id: UUID, start: ContinuousClock.Instant) {
+        guard id == ticket else { return }
+        if line.order == 1 {
+            lastImage = shot
+            revealed = RevealedLines()
+            previous = false
+            lines = []
+            silent = false
+            timings = "首句 " + Self.elapsed(start) + "  ·  "
+        }
+        lines.append(line)
+    }
+
+    func stop() {
+        guard busy else { return }
+        ticket = UUID()
+        request?.cancel()
+        request = nil
+        busy = false
+        failure = "已停止，结果未完成。"
+    }
+
+    func refreshPages() async {
+        do { entries = try await store.entries() }
+        catch { notice = "无法读取本地书页，请检查存储位置。" }
+    }
+
+    func openStorage() async {
+        guard let folder = try? await store.folder(), NSWorkspace.shared.open(folder) else {
+            notice = "无法打开书页存储位置。"
+            return
+        }
+    }
+
+    // The saved-page menu is newest first, independent of the book's page direction.
+    func adjacentPage(older: Bool) -> PageStore.Entry? {
+        guard canSwitch else { return nil }
+        guard let selectedEntry else {
+            return older && (isSettingsPage || (device != nil && framing)) ? entries.first : nil
+        }
+        guard let current = entries.firstIndex(where: { $0.id == selectedEntry.id }) else { return nil }
+        let next = current + (older ? 1 : -1)
+        return entries.indices.contains(next) ? entries[next] : nil
+    }
+
+    func openPage(_ entry: PageStore.Entry) async {
+        guard canSwitch else { return }
+        let key = connection
+        openingPage = true
+        defer { openingPage = false }
+        let result = try? await store.read(entry)
+        guard key == connection, !Task.isCancelled else { return }
+        guard let (image, content) = result else {
+            notice = "书页文件已移动或损坏，无法打开。"
+            await refreshPages()
+            return
+        }
+        let keepImmersion = immersive
+        if device == nil { replaceSource(.still) }
+        else { clearPage() }
+        immersive = keepImmersion
+        selectedEntry = entry
+        savedRegion = content.region
+        shot = image
+        lines = content.lines
+        silent = content.silent
+    }
+
+    func newTranslation() {
+        guard canSwitch else { return }
+        // Returning from a saved page can reuse an already open camera, never its consent.
+        if device == nil { end() }
+        else { clearPage() }
+    }
+
+    func end() {
+        replaceSource(.settingsPage, frame: Example.image)
+        region = .spread
+        lines = Example.lines
+    }
+
+    private func replaceSource(_ next: Source, frame: CGImage? = nil) {
+        releaseSource()
+        clearPage()
+        source = next
+        self.frame = frame
+    }
+
+    private func releaseSource() {
+        stop()
+        immersive = false
+        connection = UUID()
+        camera.stop()
+        cameraMessage = nil
+        sheet = nil
+        revokeApproval()
+        selection = Frame.full
+        frame = nil
+        turns = 0
+    }
+
+    private func clearPage() {
+        revokeApproval()
+        immersive = false
+        selectedEntry = nil
+        savedRegion = nil
+        shot = nil
+        lastImage = nil
+        lines = []
+        revealed = RevealedLines()
+        silent = false
+        previous = false
+        failure = nil
+        timings = ""
+        showNotes = true
+    }
+}

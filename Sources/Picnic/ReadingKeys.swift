@@ -1,0 +1,58 @@
+import Carbon.HIToolbox
+import SwiftUI
+
+extension Reader {
+    /// Only plain reading keys. Arrow events may also carry .numericPad and .function.
+    func handleReadingKey(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              sheet == nil, notice == nil, pending == nil, !openingPage, !requestingCamera else { return false }
+
+        let key = Int(event.keyCode)
+        switch key {
+        case kVK_UpArrow, kVK_DownArrow:
+            guard readingPageVisible, !previous, showNotes, !lines.isEmpty else { return false }
+            revealed.move(in: orderedLines, kinds: visibleKinds, forward: key == kVK_DownArrow)
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            guard readingPageVisible, !previous, showNotes, let id = revealed.focusedID else { return false }
+            if !event.isARepeat, lines.contains(where: { $0.order == id && visibleKinds.contains($0.kind) }) {
+                revealed.toggle(id)
+            }
+        case kVK_LeftArrow, kVK_RightArrow:
+            guard let entry = adjacentPage(older: key == kVK_LeftArrow) else { return false }
+            if !event.isARepeat { Task { await openPage(entry) } }
+        case kVK_Tab, kVK_Escape:
+            guard canToggleImmersion, key == kVK_Tab || immersive else { return false }
+            if !event.isARepeat { toggleImmersion() }
+        default:
+            return false
+        }
+        return true
+    }
+}
+
+/// Handle Tab and arrows before the scroll view or macOS focus traversal consumes them.
+/// The monitor belongs to the desk's own window, never a popover, panel or text editor.
+struct ReadingKeyMonitor: NSViewRepresentable {
+    let reader: Reader
+
+    final class Coordinator { var monitor: Any? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let anchor = NSView()
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak reader, weak anchor] event in
+            guard let window = anchor?.window, window === event.window, window.isKeyWindow,
+                  window.attachedSheet == nil, !(window.firstResponder is NSTextView),
+                  reader?.handleReadingKey(event) == true else { return event }
+            return nil
+        }
+        return anchor
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        if let monitor = coordinator.monitor { NSEvent.removeMonitor(monitor) }
+    }
+}
