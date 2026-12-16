@@ -110,6 +110,60 @@ struct SpeechTests {
         }
     }
 
+    @Test func spaceStartsUnheardFocusAndAdvancesAfterManualPlayback() async throws {
+        try await withReader { reader, _ in
+            let space = try readingKey(kVK_Space)
+            reader.toggleLine(2)
+            #expect(reader.spaceAction == .readFromFocus && reader.handleReadingKey(space))
+            #expect(reader.speech.target == .page(2) && engine.requests.count == 1)
+            reader.speech.stop()
+            #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_R, modifiers: .shift)))
+            #expect(reader.spaceAction == .joinReading && engine.requests.last?.rate == 0.75)
+            engine.finish()
+            #expect(reader.speech.target == nil && reader.lineFocus.selectedID == 2)
+            #expect(reader.spaceAction == .readFromNext)
+            #expect(reader.handleReadingKey(try readingKey(kVK_Space, repeating: true)))
+            #expect(engine.requests.count == 2 && reader.lineFocus.selectedID == 2)
+            #expect(reader.handleReadingKey(space))
+            #expect(reader.speech.target == .page(3) && engine.requests.count == 3)
+            #expect(engine.requests.last?.rate == 1 && reader.lineFocus.selectedID == 3)
+            engine.finish()
+            #expect(reader.speech.target == .page(4))
+        }
+    }
+
+    @Test func onlyTheCurrentSuccessfulPlaybackAdvancesSpace() async throws {
+        try await withReader { reader, _ in
+            let space = try readingKey(kVK_Space)
+            reader.listen(to: 1)
+            let stale = try #require(engine.current)
+            reader.toggleLine(3)
+            stale(.finished)
+            #expect(reader.spaceAction == .readFromFocus && reader.lineFocus.selectedID == 3)
+            for failure in [SpeechResult.cancelled, .unavailable] {
+                reader.listen(to: 3)
+                engine.finish(failure)
+                #expect(reader.spaceAction == .readFromFocus && reader.speech.target == nil)
+            }
+            reader.listen(to: 3)
+            #expect(reader.handleReadingKey(space))
+            #expect(reader.speech.target == .page(3) && engine.requests.count == 4)
+            reader.speech.stop()
+            reader.listen(to: 3)
+            engine.finish()
+            #expect(reader.spaceAction == .readFromNext)
+            reader.readingOrder.pages = .leftToRight
+            #expect(reader.spaceAction == .readFromFocus)
+            reader.listen(to: 3)
+            engine.finish()
+            #expect(reader.spaceAction == .readFromStart) // Last line of the settings page.
+            reader.toggleLine(3)
+            reader.toggleLine(3)
+            #expect(reader.spaceAction == .readFromFocus)
+            #expect(reader.handleReadingKey(space) && reader.speech.target == .page(3))
+        }
+    }
+
     @Test func spaceContinuesAutoReadWithoutRestartingOrAddingARepeat() async throws {
         try await withReader { reader, _ in
             let space = try readingKey(kVK_Space)
@@ -129,9 +183,9 @@ struct SpeechTests {
             engine.finish()
             #expect(reader.speech.target == .page(5) && engine.requests.count == 3)
             engine.finish()
-            #expect(!reader.lineFocus.readToEnd)
+            #expect(reader.spaceAction == .pause)
             engine.finish()
-            #expect(reader.speech.target == nil && reader.lineFocus.readToEnd)
+            #expect(reader.speech.target == nil && reader.spaceAction == .readFromStart)
             #expect(engine.requests.count == 4)
         }
     }
@@ -151,7 +205,7 @@ struct SpeechTests {
             #expect(reader.speech.target == .page(2) && engine.requests.count == 3)
             #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_S)))
             stale(.finished)
-            #expect(reader.speech.target == nil && !reader.lineFocus.readToEnd)
+            #expect(reader.speech.target == nil && reader.spaceAction == .readFromFocus)
             #expect(engine.requests.count == 3)
         }
     }

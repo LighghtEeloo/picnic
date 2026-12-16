@@ -6,11 +6,12 @@ import PicnicCore
 @MainActor @Observable
 final class LineFocus {
     // Deselecting collapses the translation without losing the reading position.
-    private enum State { case collapsed, selected, readToEnd }
+    private enum State { case collapsed, selected, repeatPending, finished }
     private var state = State.collapsed
     private(set) var anchorID: Int?
     var selectedID: Int? { state == .collapsed ? nil : anchorID }
-    var readToEnd: Bool { state == .readToEnd }
+    var repeatPending: Bool { state == .repeatPending }
+    var hasPlayed: Bool { repeatPending || state == .finished }
 
     func select(_ id: Int) {
         anchorID = id
@@ -22,12 +23,13 @@ final class LineFocus {
         else { select(id) }
     }
 
-    func finishReading() {
-        if state == .selected { state = .readToEnd }
+    func didRead(_ id: Int, repeatPending: Bool) {
+        guard selectedID == id else { return }
+        state = repeatPending ? .repeatPending : .finished
     }
 
     func resetCompletion() {
-        if readToEnd { state = .selected }
+        if selectedID != nil { state = .selected }
     }
 
     // Keep a filtered-out sentence as a position, not an actionable selection.
@@ -58,6 +60,9 @@ final class Reader {
         case send = "直接送译"
         case readFromStart = "从头朗读"
         case readFromFocus = "从本句连读"
+        case joinReading = "接着连读"
+        case repeatFocus = "再读一遍"
+        case readFromNext = "从下句连读"
         case pause = "暂停朗读"
         case resume = "继续朗读"
         case nextPage = "下一页"
@@ -200,14 +205,8 @@ final class Reader {
         if pending != nil { return .confirm }
         if framing { return confirmed ? .send : .preview }
         guard readingPageVisible, !previous, failure == nil else { return nil }
-        if speech.continuous { return speech.paused ? .resume : .pause }
-        if nextPage != nil && (silent || lineFocus.readToEnd) { return .nextPage }
-        guard canReadPage else { return nil }
-        if !lineFocus.readToEnd, let id = lineFocus.selectedID,
-           lines.contains(where: { $0.order == id && visibleKinds.contains($0.kind) }) {
-            return .readFromFocus
-        }
-        return .readFromStart
+        if nextPage != nil && silent { return .nextPage }
+        return readingSpaceAction
     }
 
     var translationTitle: String {

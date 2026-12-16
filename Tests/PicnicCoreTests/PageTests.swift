@@ -327,6 +327,42 @@ struct PageTests {
         reader.end()
     }
 
+    @Test func spaceAfterAutoReadSkipsHiddenLinesAndPreparesNextPageOnlyOnRequest() async throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = PageStore(directory: directory)
+        let entry = try await store.save(png: #require(Frame.png(Example.image)), page: .lines(lines), region: .spread)
+        let speech = SimulatedSpeech()
+        let reader = Reader(defaults: defaults, store: store, speechEngine: speech)
+        let space = try readingKey(kVK_Space)
+        reader.speechSettings.autoRead = true
+        reader.visibleKinds = [.thought, .narration, .sound]
+        await reader.openPage(entry)
+        reader.toggleLine(1)
+        speech.finish()
+        #expect(reader.spaceAction == .readFromNext && reader.lineFocus.selectedID == 1)
+        #expect(reader.handleReadingKey(space))
+        #expect(reader.speech.target == .page(3) && speech.requests.count == 2)
+        speech.finish()
+        #expect(reader.spaceAction == .nextPage && !reader.importing)
+
+        // A single read of the last eligible line reaches the same step as page playback.
+        #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_R)))
+        #expect(reader.spaceAction == .joinReading)
+        speech.finish()
+        #expect(reader.spaceAction == .nextPage && !reader.importing && !reader.busy)
+        reader.showNotes = false
+        #expect(reader.spaceAction == .nextPage)
+        #expect(reader.handleReadingKey(space) && reader.importing)
+        #expect(speech.requests.count == 3 && reader.speech.target == nil && !reader.busy)
+        reader.importing = false
+        await reader.openPage(entry)
+        #expect(reader.lineFocus.selectedID == nil && reader.spaceAction == .readFromStart)
+    }
+
     @Test func spaceWaitsForTheLastRepeatAndIgnoresInterruptedSpeech() async throws {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer {
@@ -356,10 +392,13 @@ struct PageTests {
         #expect(reader.spaceAction == .readFromFocus && !reader.importing)
         reader.toggleLine(3)
         speech.finish()
-        #expect(reader.spaceAction == .readFromFocus) // Auto-reading the last line is not a page read.
+        #expect(reader.spaceAction == .repeatFocus)
         #expect(reader.handleReadingKey(space))
         speech.finish(.unavailable)
-        #expect(reader.spaceAction == .readFromFocus && reader.speech.unavailable)
+        #expect(reader.spaceAction == .repeatFocus && reader.speech.unavailable)
+        #expect(reader.handleReadingKey(space))
+        speech.finish()
+        #expect(reader.spaceAction == .nextPage && speech.requests.count == 4)
         reader.toggleLine(3)
         #expect(reader.spaceAction == .readFromStart && reader.lineFocus.selectedID == nil)
         #expect(reader.handleReadingKey(space))

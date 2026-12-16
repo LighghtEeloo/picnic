@@ -92,6 +92,21 @@ struct VoicevoxLookaheadTests {
         }
     }
 
+    @Test func spaceAfterFinishedAutoReadSynthesizesOnlyTheNextLineAndItsLookahead() async throws {
+        try await withReader { reader in
+            reader.speechSettings.autoRead = true
+            reader.toggleLine(1)
+            try await waitFor { vox.played == [0] }
+            vox.finish()
+            #expect(reader.spaceAction == .readFromNext && reader.lineFocus.selectedID == 1)
+            #expect(reader.handleReadingKey(try readingKey(kVK_Space)))
+            try await waitFor { vox.requests.count >= 3 }
+            #expect(vox.requests.map(\.text) == Example.lines.prefix(3).map { $0.speechText(preferKana: true) })
+            #expect(vox.played == [0, 1] && vox.duringPlayback == [false, false, true])
+            #expect(reader.speech.target == .page(2) && reader.lineFocus.selectedID == 2)
+        }
+    }
+
     @Test func prepareOnlyNextReadableLineAndReuseBothWavesOnRepeat() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

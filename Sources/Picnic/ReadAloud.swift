@@ -134,12 +134,10 @@ final class SpeechPlayer {
         if !paused { start() }
     }
 
-    // Keep the in-flight synthesis or playback and its ticket. The completion
-    // in start() reads the continuation at the moment the utterance finishes.
-    func continueAsPage(_ id: Int, finished: @escaping @MainActor () -> Void) -> Bool {
-        guard target == .single(id), pending != nil else { return false }
+    // Keep the request, completion and ticket. Only what comes after this line changes.
+    func continueAsPage(_ id: Int) -> Bool {
+        guard target == .single(id), pending != nil, continuation != nil else { return false }
         target = .page(id)
-        continuation = finished
         return true
     }
 
@@ -205,11 +203,34 @@ extension Reader {
         speechSettings.includeSounds ? visibleKinds : visibleKinds.subtracting([.sound])
     }
 
+    var readingSpaceAction: SpaceAction? {
+        if speech.continuous { return speech.paused ? .resume : .pause }
+        let needsRepeat = lineFocus.repeatPending && speechSettings.repeatLines
+        if speech.target == nil, lineFocus.hasPlayed, !needsRepeat {
+            if nextSpokenLine != nil { return canReadPage ? .readFromNext : nil }
+            if nextPage != nil { return .nextPage }
+            return canReadPage ? .readFromStart : nil
+        }
+        guard canReadPage else { return nil }
+        guard let id = lineFocus.selectedID,
+              let line = lines.first(where: { $0.order == id && visibleKinds.contains($0.kind) }) else {
+            return .readFromStart
+        }
+        guard pageKinds.contains(line.kind) else {
+            return nextSpokenLine == nil ? .readFromStart : .readFromNext
+        }
+        if speech.target == .single(id) { return .joinReading }
+        return needsRepeat ? .repeatFocus : .readFromFocus
+    }
+
     func listen(to id: Int, slow: Bool = false) {
         guard readingSpeechVisible,
               let line = lines.first(where: { $0.order == id && visibleKinds.contains($0.kind) }) else { return }
-        lineFocus.select(id)
-        speech.play(speechSettings.request(for: line, slow: slow), target: .single(id))
+        let repeated = lineFocus.selectedID == id && lineFocus.repeatPending
+        if !repeated { lineFocus.select(id) }
+        speech.play(speechSettings.request(for: line, slow: slow), target: .single(id)) { [weak self] in
+            self?.didReadLine(line, repeated: repeated)
+        }
     }
 
     func toggleLine(_ id: Int) {
@@ -247,37 +268,34 @@ extension Reader {
         let index = ordered.firstIndex { $0.order == start } ?? 0
         guard let first = ordered[index...].first(where: { kinds.contains($0.kind) })
                 ?? ordered.first(where: { kinds.contains($0.kind) }) else { return }
-        if speechSettings.autoRead, first.order == start,
-           speech.continueAsPage(first.order, finished: { [weak self] in
-               self?.didReadPageLine(first, repeated: false)
-           }) {
+        if first.order == start, speech.continueAsPage(first.order) {
             refreshLookahead()
         } else {
-            playPageLine(first)
+            playPageLine(first, repeated: first.order == start && lineFocus.repeatPending)
         }
     }
 
     private func playPageLine(_ line: Line, paused: Bool = false, repeated: Bool = false) {
-        lineFocus.select(line.order)
+        if !repeated { lineFocus.select(line.order) }
         speech.play(speechSettings.request(for: line), target: .page(line.order), paused: paused) { [weak self] in
-            self?.didReadPageLine(line, repeated: repeated)
+            self?.didReadLine(line, repeated: repeated)
         }
         refreshLookahead()
     }
 
-    private func didReadPageLine(_ line: Line, repeated: Bool) {
-        guard (!repeated && speechSettings.repeatLines) || nextSpokenLine != nil else {
-            finishPageReading()
+    private func didReadLine(_ line: Line, repeated: Bool) {
+        let repeatPending = !repeated && speechSettings.repeatLines && pageKinds.contains(line.kind)
+        lineFocus.didRead(line.order, repeatPending: repeatPending)
+        guard speech.continuous, repeatPending || nextSpokenLine != nil else {
+            speech.stop()
             return
         }
         speech.afterGap(speechSettings.gap.seconds) { [weak self] in
             guard let self else { return }
             if !repeated && self.speechSettings.repeatLines && self.pageKinds.contains(line.kind) {
                 self.playPageLine(line, repeated: true)
-            } else if let next = self.nextSpokenLine {
-                self.playPageLine(next)
             } else {
-                self.finishPageReading()
+                self.advancePageReading()
             }
         }
     }
@@ -286,10 +304,9 @@ extension Reader {
         lineFocus.neighbor(in: orderedLines, kinds: pageKinds, forward: true)
     }
 
-    // Only a successful end of continuous playback completes this page.
-    private func finishPageReading() {
-        lineFocus.finishReading()
-        speech.stop()
+    func advancePageReading() {
+        if let next = nextSpokenLine { playPageLine(next) }
+        else { speech.stop() }
     }
 
     private func refreshLookahead() {

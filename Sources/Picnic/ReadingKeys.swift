@@ -44,7 +44,8 @@ extension Reader {
             switch action {
             case .preview, .confirm, .send: performTranslation()
             case .readFromStart: togglePageReading(fromStart: true)
-            case .readFromFocus, .pause, .resume: togglePageReading()
+            case .readFromFocus, .joinReading, .repeatFocus, .pause, .resume: togglePageReading()
+            case .readFromNext: advancePageReading()
             case .nextPage: nextPageCommand()
             }
         }
