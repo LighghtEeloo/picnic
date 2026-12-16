@@ -7,10 +7,19 @@ private final class LocalSpeechOnly: NSObject, URLSessionTaskDelegate {
     }
 }
 
+@MainActor
+protocol VoicevoxServing: AnyObject {
+    var package: VoicevoxPackage { get }
+    var stopping: Task<Bool, Never>? { get }
+    func voices() async throws -> [SpeechVoice]
+    func audio(for request: SpeechRequest) async throws -> Data
+    func shutdown()
+}
+
 /// Launch our own engine with port zero. Read its actual bound port from Uvicorn,
 /// rather than sending a reader's text to whatever happens to be on port 50021.
 @MainActor
-final class VoicevoxServer {
+final class VoicevoxServer: VoicevoxServing {
     let package: VoicevoxPackage
     private let session: URLSession
     private var process: Process?

@@ -50,14 +50,14 @@ final class Reader {
         didSet {
             defaults.set(try? JSONEncoder().encode(speechSettings), forKey: "speechSettings")
             if oldValue.source != speechSettings.source { speech.switchTo(speechSettings.source) }
-            if oldValue.includeSounds != speechSettings.includeSounds { recheckSpeechFilter() }
+            recheckSpeech()
         }
     }
     private(set) var immersive = false
     var visibleKinds: Set<Line.Kind> {
         didSet {
             defaults.set(visibleKinds.map(\.rawValue), forKey: "visibleKinds")
-            recheckSpeechFilter()
+            recheckSpeech()
         }
     }
     private(set) var devices: [CameraOption] = []
@@ -86,7 +86,10 @@ final class Reader {
     private(set) var openingPage = false
     private(set) var settings: AgySettings
     var readingOrder: ReadingOrder {
-        didSet { defaults.set(try? JSONEncoder().encode(readingOrder), forKey: "readingOrder") }
+        didSet {
+            defaults.set(try? JSONEncoder().encode(readingOrder), forKey: "readingOrder")
+            recheckSpeech()
+        }
     }
 
     var orderedLines: [Line] { readingOrder.arrange(lines) }

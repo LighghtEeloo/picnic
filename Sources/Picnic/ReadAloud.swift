@@ -51,8 +51,8 @@ struct SpeechSettings: Equatable, Codable {
     }
 }
 
-/// Transport for one utterance and its optional follow-up. Never queue a page
-/// in the engine: the reader can change filters even in the gap between lines.
+/// Schedule one utterance at a time. Preparing audio does not authorize playback:
+/// the reader can change filters even in the gap between lines.
 @MainActor @Observable
 final class SpeechPlayer {
     enum Target: Equatable {
@@ -100,6 +100,11 @@ final class SpeechPlayer {
     var continuous: Bool { if case .page = target { true } else { false } }
 
     func stop() {
+        resetTransport()
+        engine.stop()
+    }
+
+    private func resetTransport() {
         ticket = UUID()
         wait?.cancel()
         wait = nil
@@ -108,12 +113,16 @@ final class SpeechPlayer {
         paused = false
         unavailable = false
         target = nil
-        engine.stop()
     }
 
     func play(_ request: SpeechRequest, target: Target, paused: Bool = false,
               finished: (@MainActor () -> Void)? = nil) {
-        stop()
+        // VOICEVOX replaces playback in speak(), retaining the next WAV across the gap.
+        if usingVoicevox, continuous, case .page = target, !paused {
+            resetTransport()
+        } else {
+            stop()
+        }
         self.target = target
         self.paused = paused
         pending = request
@@ -215,6 +224,7 @@ extension Reader {
     func togglePageReading(fromStart: Bool = false) {
         if speech.continuous && !fromStart {
             speech.togglePause()
+            if !speech.paused { refreshLookahead() }
             return
         }
         guard canReadPage else { return }
@@ -244,6 +254,7 @@ extension Reader {
                 }
             }
         }
+        refreshLookahead()
     }
 
     private var nextSpokenLine: Line? {
@@ -255,11 +266,17 @@ extension Reader {
         else { speech.stop() }
     }
 
-    func recheckSpeechFilter() {
+    private func refreshLookahead() {
+        guard speech.continuous, speech.usingVoicevox else { return }
+        let next = speech.paused ? nil : nextSpokenLine.map { speechSettings.request(for: $0) }
+        speech.voicevox.prefetch(next)
+    }
+
+    func recheckSpeech() {
         guard let id = speech.target?.lineID else { return }
         let kinds = speech.continuous ? pageKinds : visibleKinds
-        guard !lines.contains(where: { $0.order == id && kinds.contains($0.kind) }) else { return }
-        if speech.continuous { advanceSpeech() }
+        if lines.contains(where: { $0.order == id && kinds.contains($0.kind) }) { refreshLookahead() }
+        else if speech.continuous { advanceSpeech() }
         else { speech.stop() }
     }
 }
