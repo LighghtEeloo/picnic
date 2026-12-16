@@ -1,6 +1,8 @@
 # Picnic
 
-在 Mac 上对照纸质日漫读日文，点一句看一句中文。当前是手动伴读版，需要 macOS 14+ 和已登录的 Antigravity CLI（本机测试 1.5.26）。从源码构建需要 Swift 6。
+在 Mac 上对照纸质日漫读日文，点一句看一句中文。连接相机或打开图片，手动选取要翻译的书页。
+
+需要 macOS 14+。从源码构建需要 Swift 6，送译需要已登录的 Antigravity CLI（`agy`）。
 
 ```sh
 ./build.sh
@@ -58,14 +60,15 @@ open .build/Picnic.app
 
 点击左上角 **Neon · Low**。可选 Neon / Hydrogen 和四种思考档位，或直接填完整模型 ID（如 `gemini-4-hydrogen-low`）。「读取可用模型」只创建空会话，不发图。对应 `agy models` 中的 ID。每次送图前核实当前会话的模型和档位，不能确认就停止，不替你升档。
 
-`agy acp` 1.5.26 不接收 `--model` 或 `--effort`，这两项由应用通过 ACP 会话设置。额外启动参数可留空，或用空格分隔 `--agent 名称`、`--process-per-session`、`--stdio`。「翻译设置」窗口有实际命令预览、超时和恢复默认。只接受列出的参数，不执行 shell，不要填密钥。
+Picnic 通过 ACP 会话设置模型和档位，不把 `--model` 或 `--effort` 作为启动参数。额外启动参数可留空，或用空格分隔 `--agent 名称`、`--process-per-session`、`--stdio`。「翻译设置」窗口有实际命令预览、超时和恢复默认。只接受列出的参数，不执行 shell，不要填密钥。
 
 ## 验证
 
 ```sh
 swift test                                   # 默认离线，不开相机
 PICNIC_RENDER=1 swift test --filter exampleWindow # 离屏渲染 .build/{Example,Reveal,Romaji,Filter,Guides,Confirm,Preview,Saved,Immersive,SettingsPage,Settings}.png
-PICNIC_TEST_SAMPLE=1 swift test --filter liveSample # 真实调用 agy 一次，仅发自制样图和指令
 ```
 
-[产品设计](DESIGN.md) · [实现与实测](IMPLEMENTATION.md#已知条件) · [待验证清单](TODO.md)
+如需验证真实送译，`PICNIC_TEST_SAMPLE=1 swift test --filter liveSample` 会调用 agy 一次，只发送自制样图和指令，可能消耗额度。
+
+[产品设计](DESIGN.md) · [实现说明](IMPLEMENTATION.md) · [验收清单](TODO.md)
