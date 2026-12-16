@@ -35,9 +35,10 @@ public struct AgyTranslator: Translator {
         defer { try? FileManager.default.removeItem(at: folder) }
         let channel = try Channel(executable, arguments: argv, cwd: folder, timeout: timeout)
         defer { channel.close() }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         let hello = try await channel.request(1, "initialize", [
             "protocolVersion": 1, "clientCapabilities": Object(),
-            "clientInfo": ["name": "picnic", "version": "0.9"]
+            "clientInfo": ["name": "picnic", "version": version]
         ])
         let capabilities = hello["agentCapabilities"] as? Object
         let prompt = capabilities?["promptCapabilities"] as? Object
