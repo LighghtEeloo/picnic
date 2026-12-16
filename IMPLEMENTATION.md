@@ -9,9 +9,8 @@
 阅读窗口分别管理图像来源、取景范围、页侧、阅读位置和翻译状态。相机是否开启、选区是否已确认、请求是否仍在进行互相独立。
 读者可以只预览、不送译，也可以在相机保持开启时回看本机书页。
 
-应用图标以 `Assets/AppIcon.svg` 为源：格子野餐布上放一个漫画对白框，框内竖排「読む」，「読」旁用柿色标注「よ」。
-文字已转为轮廓，不依赖系统字体。改图后运行 `Assets/icon.sh` 重新生成 `AppIcon.icns`（需要 `rsvg-convert`），
-`build.sh` 把它复制进 App 包。
+窗口工具栏使用系统符号 `book.pages.fill`。应用图标独立绘制，源文件是 `Assets/AppIcon.svg`。
+改图后运行 `Assets/icon.sh` 生成多尺寸的 `AppIcon.icns`（需要 `rsvg-convert`），再运行 `./build.sh` 打包。
 
 ## Aurora 与取景
 

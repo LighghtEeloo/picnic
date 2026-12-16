@@ -10,4 +10,6 @@ mv -f "$app/Contents/MacOS/Picnic.new" "$app/Contents/MacOS/Picnic"
 cp Info.plist "$app/Contents/"
 cp Assets/AppIcon.icns "$app/Contents/Resources/"
 codesign --force --sign - "$app"
+# Icon Services can reuse the old icon when only the bundle's contents change.
+touch "$app"
 echo "$app"
