@@ -1,0 +1,24 @@
+name: Feature Request · 功能建议
+description: 提出改善纸质日漫伴读体验的新想法
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 阅读场景与痛点
+      description: 描述在读纸质日漫时遇到的具体问题。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的体验
+      description: 你希望 Picnic 如何协助处理这个场景？
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 补充说明或备选方案
+      description: 参考产品、快捷键设想或约束条件。

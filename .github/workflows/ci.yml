@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Show Swift toolchain
+        run: swift --version
+
+      - name: Run offline tests
+        run: swift test
+
+      - name: Build and verify app bundle
+        env:
+          SIGN_IDENTITY: "-"
+        run: |
+          ./build.sh
+          codesign --verify --deep --strict --verbose=2 .build/Picnic.app

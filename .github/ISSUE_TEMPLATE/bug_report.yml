@@ -1,0 +1,49 @@
+name: Bug Report · 问题反馈
+description: 报告 Picnic 的异常行为、崩溃、取景、送译或朗读问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述
+      description: 简述你遇到的问题以及预期行为。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 Picnic 并进入…
+        2. 点击或按下…
+        3. 观察到…
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      description: macOS 版本、芯片架构（Apple Silicon / Intel）、Picnic 版本（可在「关于 Picnic」中查看）。
+      placeholder: "macOS 15.x · Apple Silicon · Picnic 0.0.7"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关模块
+      options:
+        - 相机取景 / 图片导入
+        - agy 送译 / 模型配置
+        - 标注、注音与阅读顺序
+        - 日语朗读 / VOICEVOX
+        - 键盘阅读 / 沉浸模式
+        - 打包、安装或签名
+        - 其他
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 错误提示、截图或相关上下文（请勿粘贴个人密钥或受版权保护的整页漫画原图）。
