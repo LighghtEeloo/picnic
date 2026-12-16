@@ -1,0 +1,212 @@
+import Foundation
+import Observation
+import PicnicCore
+
+struct SpeechSettings: Equatable, Codable {
+    var voiceID = ""
+    var rate = 1.0
+    var gap = 1.0
+    var preferKana = true
+    var autoRead = false
+    var includeSounds = false
+    var repeatLines = false
+
+    func request(for line: Line, slow: Bool = false) -> SpeechRequest {
+        SpeechRequest(text: line.speechText(preferKana: preferKana), voiceID: voiceID,
+                      rate: rate * (slow ? 0.75 : 1))
+    }
+}
+
+/// Transport for one utterance and its optional follow-up. Never queue a page
+/// in the engine: the reader can change filters even in the gap between lines.
+@MainActor @Observable
+final class SpeechPlayer {
+    enum Target: Equatable {
+        case sample, single(Int), page(Int)
+
+        var lineID: Int? {
+            switch self {
+            case .single(let id), .page(let id): id
+            case .sample: nil
+            }
+        }
+    }
+
+    private let engine: any SpeechEngine
+    private(set) var target: Target?
+    private(set) var paused = false
+    private(set) var unavailable = false
+    private var ticket = UUID()
+    private var wait: Task<Void, Never>?
+    private var continuation: (@MainActor () -> Void)?
+    private var pending: SpeechRequest?
+
+    init(engine: any SpeechEngine) { self.engine = engine }
+
+    var voices: [SpeechVoice] { engine.voices }
+    var continuous: Bool { if case .page = target { true } else { false } }
+
+    func stop() {
+        ticket = UUID()
+        wait?.cancel()
+        wait = nil
+        continuation = nil
+        pending = nil
+        paused = false
+        unavailable = false
+        target = nil
+        engine.stop()
+    }
+
+    func play(_ request: SpeechRequest, target: Target, paused: Bool = false,
+              finished: (@MainActor () -> Void)? = nil) {
+        stop()
+        self.target = target
+        self.paused = paused
+        pending = request
+        continuation = finished
+        if !paused { start() }
+    }
+
+    private func start() {
+        guard let pending else { return }
+        let token = ticket
+        engine.speak(pending) { [weak self] result in
+            guard let self, token == self.ticket else { return }
+            self.pending = nil
+            if result == .finished, let advance = self.continuation {
+                if !self.paused { advance() }
+            } else {
+                self.stop()
+                self.unavailable = result == .unavailable
+            }
+        }
+    }
+
+    func afterGap(_ seconds: Double, perform action: @escaping @MainActor () -> Void) {
+        guard seconds > 0 else { action(); return }
+        continuation = action
+        let token = ticket
+        wait = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self, token == self.ticket else { return }
+            self.wait = nil
+            if !self.paused { action() }
+        }
+    }
+
+    func togglePause() {
+        guard continuous else { return }
+        if paused {
+            paused = false
+            if pending != nil {
+                if !engine.resume() { start() }
+            } else {
+                continuation?()
+            }
+        } else {
+            paused = true
+            wait?.cancel()
+            wait = nil
+            if pending != nil, !engine.pause() {
+                // A voice may still be starting. Resume from the beginning of this line.
+                ticket = UUID()
+                engine.stop()
+            }
+        }
+    }
+}
+
+extension Reader {
+    private var readingSpeechVisible: Bool {
+        sheet == .previous || (readingPageVisible && showNotes && !previous && sheet == nil && !openingPage)
+    }
+
+    var canReadPage: Bool {
+        !busy && readingSpeechVisible && lines.contains { pageKinds.contains($0.kind) }
+    }
+
+    private var pageKinds: Set<Line.Kind> {
+        speechSettings.includeSounds ? visibleKinds : visibleKinds.subtracting([.sound])
+    }
+
+    func listen(to id: Int, slow: Bool = false) {
+        guard readingSpeechVisible,
+              let line = lines.first(where: { $0.order == id && visibleKinds.contains($0.kind) }) else { return }
+        revealed.select(id)
+        speech.play(speechSettings.request(for: line, slow: slow), target: .single(id))
+    }
+
+    func toggleTranslation(_ id: Int) {
+        let changed = revealed.focusedID != id
+        revealed.toggle(id)
+        if changed { didSelect(id) }
+    }
+
+    private func didSelect(_ id: Int) {
+        if speechSettings.autoRead { listen(to: id) }
+        else { speech.stop() }
+    }
+
+    func stepLine(forward: Bool) {
+        let kinds = speech.continuous ? pageKinds : visibleKinds
+        guard let next = revealed.neighbor(in: orderedLines, kinds: kinds, forward: forward) else { return }
+        if speech.continuous {
+            playPageLine(next, paused: speech.paused)
+        } else {
+            revealed.select(next.order)
+            didSelect(next.order)
+        }
+    }
+
+    func togglePageReading(fromStart: Bool = false) {
+        if speech.continuous && !fromStart {
+            speech.togglePause()
+            return
+        }
+        guard canReadPage else { return }
+        let ordered = orderedLines
+        let kinds = pageKinds
+        let start = fromStart ? nil : revealed.focusedID
+        let index = ordered.firstIndex { $0.order == start } ?? 0
+        guard let first = ordered[index...].first(where: { kinds.contains($0.kind) })
+                ?? ordered.first(where: { kinds.contains($0.kind) }) else { return }
+        playPageLine(first)
+    }
+
+    private func playPageLine(_ line: Line, paused: Bool = false, repeated: Bool = false) {
+        revealed.select(line.order)
+        speech.play(speechSettings.request(for: line), target: .page(line.order), paused: paused) { [weak self] in
+            guard let self else { return }
+            guard (!repeated && self.speechSettings.repeatLines) || self.nextSpokenLine != nil else {
+                self.speech.stop()
+                return
+            }
+            self.speech.afterGap(self.speechSettings.gap) { [weak self] in
+                guard let self else { return }
+                if !repeated && self.speechSettings.repeatLines && self.pageKinds.contains(line.kind) {
+                    self.playPageLine(line, repeated: true)
+                } else {
+                    self.advanceSpeech()
+                }
+            }
+        }
+    }
+
+    private var nextSpokenLine: Line? {
+        revealed.neighbor(in: orderedLines, kinds: pageKinds, forward: true)
+    }
+
+    private func advanceSpeech() {
+        if let next = nextSpokenLine { playPageLine(next, paused: speech.paused) }
+        else { speech.stop() }
+    }
+
+    func recheckSpeechFilter() {
+        guard let id = speech.target?.lineID else { return }
+        let kinds = speech.continuous ? pageKinds : visibleKinds
+        guard !lines.contains(where: { $0.order == id && kinds.contains($0.kind) }) else { return }
+        if speech.continuous { advanceSpeech() }
+        else { speech.stop() }
+    }
+}

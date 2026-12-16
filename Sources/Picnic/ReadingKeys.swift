@@ -2,17 +2,28 @@ import Carbon.HIToolbox
 import SwiftUI
 
 extension Reader {
-    /// Only plain reading keys. Arrow events may also carry .numericPad and .function.
+    /// Only plain reading keys and Shift+R. Arrows may also carry .numericPad and .function.
     func handleReadingKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown,
-              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
               sheet == nil, notice == nil, pending == nil, !openingPage, !requestingCamera else { return false }
 
         let key = Int(event.keyCode)
+        let shift = event.modifierFlags.contains(.shift)
+        guard !shift || key == kVK_ANSI_R else { return false }
         switch key {
         case kVK_UpArrow, kVK_DownArrow:
             guard readingPageVisible, !previous, showNotes, !lines.isEmpty else { return false }
-            revealed.move(in: orderedLines, kinds: visibleKinds, forward: key == kVK_DownArrow)
+            stepLine(forward: key == kVK_DownArrow)
+        case kVK_ANSI_R:
+            guard readingPageVisible, !previous, showNotes, let id = revealed.focusedID else { return false }
+            if !event.isARepeat { listen(to: id, slow: shift) }
+        case kVK_ANSI_P:
+            guard readingPageVisible, !previous, canReadPage else { return false }
+            if !event.isARepeat { togglePageReading() }
+        case kVK_ANSI_S:
+            guard speech.target != nil else { return false }
+            if !event.isARepeat { speech.stop() }
         case kVK_Return, kVK_ANSI_KeypadEnter:
             guard readingPageVisible, !previous, showNotes, let id = revealed.focusedID else { return false }
             if !event.isARepeat, lines.contains(where: { $0.order == id && visibleKinds.contains($0.kind) }) {

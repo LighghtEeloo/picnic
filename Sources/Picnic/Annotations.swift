@@ -106,6 +106,7 @@ private struct Endpoints: PreferenceKey {
 }
 
 struct ReadingPage: View {
+    let reader: Reader
     let image: CGImage
     let lines: [Line]
     let title: String
@@ -140,7 +141,17 @@ struct ReadingPage: View {
                          revealed: expanded.contains($0.element.order), immersive: immersive)
         }
         return VStack(spacing: 0) {
-            if !immersive { controls(visible) }
+            if !immersive {
+                GeometryReader { size in
+                    controls(visible, compact: size.size.width < 1120)
+                }.frame(height: 52)
+            }
+            if reader.speech.unavailable {
+                HStack {
+                    Label("没有可用的日语语音，请在系统设置的「辅助功能」中下载。", systemImage: "speaker.slash")
+                    Button("知道了") { reader.speech.stop() }
+                }.font(.callout).foregroundStyle(Color.persimmon)
+            }
             GeometryReader { geo in
                 let width = min(265, max(188, geo.size.width * (immersive ? 0.18 : 0.195)))
                 let gap: CGFloat = immersive ? 22 : 28
@@ -184,7 +195,7 @@ struct ReadingPage: View {
         }
     }
 
-    private func controls(_ visible: [Line]) -> some View {
+    private func controls(_ visible: [Line], compact: Bool) -> some View {
         let unlocated = visible.enumerated().filter { $0.element.box == nil }
         return HStack(spacing: 3) {
             Image(systemName: "book").padding(.trailing, 6)
@@ -211,12 +222,17 @@ struct ReadingPage: View {
                     .frame(width: 360, height: 340).background(Color.desk)
                 }
             }
+            if !lines.isEmpty {
+                SpeechControls(reader: reader, compact: compact)
+                    .disabled(!showNotes)
+                    .padding(.leading, 5)
+            }
             Spacer()
             Picker("注音", selection: $pronunciation) {
                 ForEach(Pronunciation.allCases, id: \.self) { mode in
                     Text(mode.rawValue).tag(mode)
                 }
-            }.pickerStyle(.segmented).frame(width: 232).disabled(!showNotes)
+            }.pickerStyle(.segmented).frame(width: compact ? 208 : 232).disabled(!showNotes)
             Divider().frame(height: 15).padding(.horizontal, 6)
             Button { noteSize -= 1 } label: { Image(systemName: "textformat.size.smaller") }
                 .disabled(noteSize <= 14).help("缩小标注字号")
@@ -231,7 +247,10 @@ struct ReadingPage: View {
                 .disabled(zoom >= 3).help("放大书页")
             Divider().frame(height: 15).padding(.horizontal, 6)
             Button { showNotes.toggle() } label: {
-                Label(showNotes ? "隐藏标注" : "显示标注", systemImage: showNotes ? "eye.slash" : "eye")
+                HStack(spacing: 5) {
+                    Image(systemName: showNotes ? "eye.slash" : "eye")
+                    if !compact { Text(showNotes ? "隐藏标注" : "显示标注") }
+                }
             }.help("切换标注  ⌘B")
         }
         .padding(.horizontal, 24).frame(height: 52)
@@ -310,7 +329,7 @@ struct ReadingPage: View {
         let highlighted = active(item.id)
         let shape = RoundedRectangle(cornerRadius: 5)
         return Button {
-            expanded.toggle(item.id)
+            if expanded === reader.revealed { reader.toggleTranslation(item.id) }
         } label: {
             shape.fill(Color.persimmon.opacity(highlighted ? 0.16 : 0.035))
                 .overlay(shape.stroke(.white.opacity(0.85), lineWidth: highlighted ? 4 : 2.8))
@@ -329,7 +348,9 @@ struct ReadingPage: View {
         let highlighted = active(line.order)
         let selected = expanded.focusedID == line.order
         let shape = RoundedRectangle(cornerRadius: 10)
-        return Button { expanded.toggle(line.order) } label: {
+        return Button {
+            if expanded === reader.revealed { reader.toggleTranslation(line.order) }
+        } label: {
             VStack(alignment: .leading, spacing: 5) {
                 if line.kind != .dialogue || line.unclear {
                     Text([line.kind == .dialogue ? nil : line.kind.rawValue, line.unclear ? "字迹难辨" : nil]
@@ -347,8 +368,8 @@ struct ReadingPage: View {
             }
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(left ? .trailing : .leading, 6)
-            .padding(.horizontal, 15).padding(.vertical, 12)
+            .padding(left ? .trailing : .leading, 21)
+            .padding(left ? .leading : .trailing, 34).padding(.vertical, 12)
             .fixedSize(horizontal: false, vertical: true)
             .background(shape.fill(selected ? Color(red: 1, green: 0.964, blue: 0.925) : Color.paper)
                 .shadow(color: .black.opacity(0.055), radius: 3, y: 2))
@@ -368,8 +389,14 @@ struct ReadingPage: View {
         .accessibilityValue("第 \(number) 句")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilitySortPriority(-Double(number))
-        .onHover { hover(line.order, $0) }
         .help(expanded.contains(line.order) ? "收起中文" : "查看中文")
+        .overlay(alignment: left ? .leading : .trailing) {
+            if expanded === reader.revealed {
+                ListenButton(reader: reader, line: line, number: number, highlighted: highlighted)
+                    .padding(.horizontal, 3)
+            }
+        }
+        .onHover { hover(line.order, $0) }
     }
 
     private func leaders(_ notes: [Annotation], anchors: [Endpoint: Anchor<CGRect>]) -> some View {

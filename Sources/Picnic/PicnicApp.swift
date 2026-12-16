@@ -125,9 +125,12 @@ struct Desk: View {
                 case .previous:
                     if let image = reader.lastImage {
                         VStack {
-                            ReadingPage(image: image, lines: reader.orderedLines, title: "上次取景",
+                            ReadingPage(reader: reader, image: image, lines: reader.orderedLines, title: "上次取景",
                                         silent: reader.silent, showNotes: $showPreviousNotes,
                                         visibleKinds: $reader.visibleKinds, expanded: reader.revealed)
+                                .onChange(of: showPreviousNotes) { _, shown in
+                                    if !shown { reader.speech.stop() }
+                                }
                             Button("关闭") { reader.sheet = nil }.keyboardShortcut(.cancelAction)
                         }.frame(width: 940, height: 560).background(Color.desk)
                     }
@@ -238,6 +241,7 @@ struct Desk: View {
         HStack(spacing: 14) {
             if reader.showNotes && !reader.lines.isEmpty {
                 HStack(spacing: 5) { keyHint("↑ ↓"); Text("选句") }
+                HStack(spacing: 5) { keyHint("R"); Text("朗读") }
                 HStack(spacing: 5) { keyHint("↩"); Text("切换中文") }
             }
             if !reader.entries.isEmpty {

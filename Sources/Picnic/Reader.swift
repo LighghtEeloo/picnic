@@ -10,24 +10,24 @@ final class RevealedLines {
 
     func contains(_ id: Int) -> Bool { ids.contains(id) }
 
+    func select(_ id: Int) { focusedID = id }
+
     func toggle(_ id: Int) {
         focusedID = id
         if !ids.insert(id).inserted { ids.remove(id) }
     }
 
     // Keep a filtered-out sentence as a position, not an actionable selection.
-    func move(in ordered: [Line], kinds: Set<Line.Kind>, forward: Bool) {
+    func neighbor(in ordered: [Line], kinds: Set<Line.Kind>, forward: Bool) -> Line? {
         let step = forward ? 1 : -1
         var index = ordered.firstIndex { $0.order == focusedID } ?? (forward ? -1 : ordered.count)
         index += step
         while ordered.indices.contains(index) {
             let line = ordered[index]
-            if kinds.contains(line.kind) {
-                focusedID = line.order
-                return
-            }
+            if kinds.contains(line.kind) { return line }
             index += step
         }
+        return nil
     }
 }
 
@@ -39,12 +39,22 @@ final class Reader {
         var id: String { rawValue }
     }
 
-    var sheet: Sheet?
+    var sheet: Sheet? { didSet { if sheet != oldValue { speech.stop() } } }
     var notice: String?
-    var showNotes = true
+    var showNotes = true { didSet { if !showNotes { speech.stop() } } }
+    let speech: SpeechPlayer
+    var speechSettings: SpeechSettings {
+        didSet {
+            defaults.set(try? JSONEncoder().encode(speechSettings), forKey: "speechSettings")
+            if oldValue.includeSounds != speechSettings.includeSounds { recheckSpeechFilter() }
+        }
+    }
     private(set) var immersive = false
     var visibleKinds: Set<Line.Kind> {
-        didSet { defaults.set(visibleKinds.map(\.rawValue), forKey: "visibleKinds") }
+        didSet {
+            defaults.set(visibleKinds.map(\.rawValue), forKey: "visibleKinds")
+            recheckSpeechFilter()
+        }
     }
     private(set) var devices: [CameraOption] = []
     private(set) var requestingCamera = false
@@ -92,12 +102,16 @@ final class Reader {
 
     init(defaults: UserDefaults = .standard, camera: any CameraInput = Camera(),
          store: PageStore = PageStore(),
+         speechEngine: any SpeechEngine = SystemSpeechEngine(),
          makeTranslator: @escaping (AgySettings, ReadingOrder) -> any Translator = {
              AgyTranslator(settings: $0, readingOrder: $1)
          }) {
         self.defaults = defaults
         self.camera = camera
         self.store = store
+        speech = SpeechPlayer(engine: speechEngine)
+        speechSettings = defaults.data(forKey: "speechSettings")
+            .flatMap { try? JSONDecoder().decode(SpeechSettings.self, from: $0) } ?? SpeechSettings()
         self.makeTranslator = makeTranslator
         visibleKinds = Set(defaults.stringArray(forKey: "visibleKinds")?.compactMap(Line.Kind.init(rawValue:))
                            ?? Line.Kind.allCases)
@@ -278,6 +292,7 @@ final class Reader {
 
     func reframe() {
         guard canSwitch, savedRegion == nil, frame != nil else { return }
+        speech.stop()
         immersive = false
         previous = hasText
         selectedEntry = nil
@@ -288,6 +303,7 @@ final class Reader {
 
     func translate() {
         guard canTranslate else { return }
+        speech.stop()
         immersive = false
         guard let crop = shot ?? frame.flatMap({ Frame.crop($0, to: selection) }) else {
             notice = "选区太小，请重新框选。"; return
@@ -411,6 +427,7 @@ final class Reader {
 
     func openPage(_ entry: PageStore.Entry) async {
         guard canSwitch else { return }
+        speech.stop()
         let key = connection
         openingPage = true
         defer { openingPage = false }
@@ -453,6 +470,7 @@ final class Reader {
     }
 
     private func releaseSource() {
+        speech.stop()
         stop()
         immersive = false
         connection = UUID()
@@ -466,6 +484,7 @@ final class Reader {
     }
 
     private func clearPage() {
+        speech.stop()
         revokeApproval()
         immersive = false
         selectedEntry = nil

@@ -1,5 +1,17 @@
 import Foundation
 
+extension Line {
+    /// Only replace verified source ranges. Keep particles, okurigana, and punctuation intact.
+    public func speechText(preferKana: Bool) -> String {
+        guard preferKana, !kana.isEmpty else { return ja }
+        let result = NSMutableString(string: ja)
+        for span in kana.reversed() {
+            result.replaceCharacters(in: span.range, with: span.reading)
+        }
+        return result as String
+    }
+}
+
 /// A verified range in the *original* Japanese string. Core Text indexes UTF-16,
 /// so do not compute offsets from the lengths of strings supplied by the agent.
 public struct RubySpan: Equatable, Sendable {

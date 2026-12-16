@@ -77,7 +77,7 @@ func exampleWindow() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: suite)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = PageStore(directory: directory)
-    let reader = Reader(defaults: defaults, camera: camera, store: store)
+    let reader = Reader(defaults: defaults, camera: camera, store: store, speechEngine: SimulatedSpeech())
     let host = NSHostingView(rootView: Desk(reader: reader).frame(width: 1220, height: 760)
         .defaultAppStorage(defaults).environment(\.colorScheme, .light))
     host.frame = NSRect(x: 0, y: 0, width: 1220, height: 760)
@@ -90,6 +90,14 @@ func exampleWindow() async throws {
         .deletingLastPathComponent().appendingPathComponent(".build/Example.png")
     try #require(rep.representation(using: .png, properties: [:])).write(to: url)
 
+    reader.togglePageReading()
+    reader.stepLine(forward: true)
+    reader.stepLine(forward: true)
+    await Task.yield()
+    host.layoutSubtreeIfNeeded()
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try #require(rep.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("ReadAloud.png"))
+    reader.speech.stop()
     reader.revealed.toggle(1)
     await Task.yield()
     host.layoutSubtreeIfNeeded()
@@ -193,6 +201,15 @@ func exampleWindow() async throws {
     let settings = try #require(config.bitmapImageRepForCachingDisplay(in: config.bounds))
     config.cacheDisplay(in: config.bounds, to: settings)
     try #require(settings.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("Settings.png"))
+
+    let speech = NSHostingView(rootView: SpeechSettingsView(reader: reader).environment(\.colorScheme, .light))
+    speech.frame.size = speech.fittingSize
+    window.contentView = speech
+    window.setContentSize(speech.fittingSize)
+    speech.layoutSubtreeIfNeeded()
+    let panel = try #require(speech.bitmapImageRepForCachingDisplay(in: speech.bounds))
+    speech.cacheDisplay(in: speech.bounds, to: panel)
+    try #require(panel.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("SpeechSettings.png"))
 }
 
 @Test func packDenseDialogue() {

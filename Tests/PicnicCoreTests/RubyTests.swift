@@ -13,6 +13,8 @@ import CoreText
     #expect(line.kana.map(\.range) == [NSRange(location: 2, length: 2), NSRange(location: 5, length: 1),
                                       NSRange(location: 7, length: 1)])
     #expect(line.romaji.map { (ja as NSString).substring(with: $0.range) } == ["今日","日","が","昇った"])
+    #expect(line.speechText(preferKana: true) == "🌊きょう、ひがのぼった。")
+    #expect(line.speechText(preferKana: false) == ja)
 }
 
 @Test func uncertainReadingsDoNotShiftLaterOnes() {
@@ -20,6 +22,7 @@ import CoreText
                     kana: [["生",nil], ["生","い"], ["物","もの"]])
     #expect(line.kana.map(\.reading) == ["い", "もの"])
     #expect(line.kana.first?.range.location == 2)
+    #expect(line.speechText(preferKana: true) == "生のいきもの")
     #expect(RubySpan.align([["生","い"], ["物","もの"]], with: line.ja, script: .kana).isEmpty)
     #expect(RubySpan.align([["が","が"]], with: "が", script: .kana).isEmpty)
 }
@@ -34,6 +37,7 @@ import CoreText
     #expect(line.ja == "海が")
     #expect(line.kana.isEmpty)
     #expect(line.romaji.map(\.reading) == ["umi","ga"])
+    #expect(line.speechText(preferKana: true) == "海が")
     #expect(RubySpan.align([["海","中文"]], with: "海", script: .romaji).isEmpty)
 }
 

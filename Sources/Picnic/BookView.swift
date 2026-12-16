@@ -8,7 +8,7 @@ struct BookView: View {
     var body: some View {
         Group {
             if reader.readingPageVisible, let image = reader.visible {
-                ReadingPage(image: image, lines: reader.previous ? [] : reader.orderedLines,
+                ReadingPage(reader: reader, image: image, lines: reader.previous ? [] : reader.orderedLines,
                             title: readingTitle, silent: reader.silent && !reader.previous, showNotes: $reader.showNotes,
                             visibleKinds: $reader.visibleKinds, expanded: reader.revealed, immersive: reader.immersive)
                     .id(ObjectIdentifier(reader.revealed))

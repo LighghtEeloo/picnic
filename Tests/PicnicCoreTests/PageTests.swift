@@ -167,7 +167,7 @@ struct PageTests {
         #expect(reader.visibleKinds == Set(Line.Kind.allCases))
         reader.visibleKinds = [.dialogue, .sound]
         reader.revealed.toggle(2)
-        let page = ReadingPage(image: Example.image, lines: lines, title: "筛选", silent: false,
+        let page = ReadingPage(reader: reader, image: Example.image, lines: lines, title: "筛选", silent: false,
                                showNotes: .constant(true), visibleKinds: .constant(reader.visibleKinds),
                                expanded: reader.revealed)
         #expect(page.visibleLines.map(\.order) == [2, 4])
@@ -194,7 +194,8 @@ struct PageTests {
         camera.devices = [CameraOption(id: "mock", name: "Aurora")]
         let store = PageStore(directory: directory)
         let translator = SampleTranslator(lines: lines)
-        let reader = Reader(defaults: defaults, camera: camera, store: store) { _, _ in translator }
+        let speech = SimulatedSpeech()
+        let reader = Reader(defaults: defaults, camera: camera, store: store, speechEngine: speech) { _, _ in translator }
         reader.visibleKinds = [.dialogue]
         await reader.connect()
         camera.output?(Example.image, 0)
@@ -205,6 +206,9 @@ struct PageTests {
         #expect(!reader.handleReadingKey(try readingKey(kVK_Tab)))
         #expect(!reader.handleReadingKey(try readingKey(kVK_Escape)))
         #expect(!reader.handleReadingKey(try readingKey(kVK_Return)))
+        #expect(!reader.handleReadingKey(try readingKey(kVK_ANSI_R)))
+        #expect(!reader.handleReadingKey(try readingKey(kVK_ANSI_P)))
+        #expect(speech.requests.isEmpty)
         let png = try #require(Frame.png(frozen))
         #expect(reader.sheet == nil && frozen.width == 960 && !reader.framing)
         #expect(reader.canPerformPrimary && !reader.canSwitch && reader.primaryTitle == "确认并送译")
@@ -231,13 +235,24 @@ struct PageTests {
         #expect(try Data(contentsOf: entry.folder.appending(path: "page.png")) == png)
         #expect(reader.lines.count == 4 && reader.failure == nil)
 
+        reader.togglePageReading()
+        #expect(reader.speech.target == .page(2))
+        reader.reframe()
+        #expect(reader.speech.target == nil && speech.current == nil && reader.previous)
+        reader.sheet = .previous
+        reader.listen(to: 2)
+        #expect(speech.current != nil)
+        reader.sheet = nil
+        #expect(speech.current == nil)
         reader.revealed.toggle(1)
         await reader.openPage(entry)
         #expect(!reader.canPerformPrimary && !reader.canTranslate && !reader.revealed.contains(1))
         reader.primaryAction(from: try space())
         #expect(!reader.busy && reader.pending == nil)
+        reader.togglePageReading()
+        #expect(speech.requests.last?.text == "うん。")
         reader.newTranslation()
-        #expect(reader.framing && reader.device != nil && reader.visible === other)
+        #expect(reader.framing && reader.device != nil && reader.visible === other && speech.current == nil)
         reader.translate()
         #expect(reader.pending != nil && !reader.busy)
         reader.end()

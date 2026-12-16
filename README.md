@@ -39,10 +39,23 @@ open .build/Picnic.app
 | --- | --- |
 | ↓ / ↑ | 按当前阅读顺序选下一句 / 上一句，**跳过被筛掉的台词**。第一次按 ↓ 从首句开始，按 ↑ 从末句开始。 |
 | Enter | 展开或收起当前句的中文。点过台词卡或气泡后也能接着用键盘读。 |
+| R / ⇧R | 朗读或重听当前句 / 只把这一次读慢。 |
+| P / S | 从当前句开始连读，按 P 暂停或继续，按 S 停止。 |
 | ← / → | 按保存时间查看更早 / 更新的本机书页，不重新送译。从设置页或相机取景按 ← 可打开最近一页。 |
 | Tab | 切换沉浸阅读，收起工具栏后仍可选句、看中文和翻页。按 Tab 或 Esc 退出。 |
 
 选中的台词卡、引导线和气泡会一起高亮。如果当前句被筛掉，Enter 不会揭晓它；按 ↑ 或 ↓ 会从原位置继续找可见的台词。读到首尾时停在原处，不自动翻页。
+
+## 听日语原文
+
+点台词卡外侧的喇叭听日文，再点停止。点另一句立即换句。朗读使用 macOS 的本机日语语音，不需要 agy，不展开中文。
+可以在设置页用第三句「次の駅で降りようか。」试听，也可以直接读已保存的书页。
+
+点「朗读本页」从选中句开始，未选句时从头读。↑↓ 可以跳句。连读遵循当前的阅读顺序和筛选，读到页末停止。
+默认不连读音效，仍可单句点读。点朗读按钮旁的下拉箭头，可以从头朗读、试听日语音色、调节语速和停顿，或开启选句自动朗读和连读两遍。
+
+「优先使用台词注音」默认开启，使用已对齐的平假名，缺失处读原文。即使屏幕显示罗马音或关闭注音，朗读也优先用平假名。
+如果没有日语声音，请在 macOS「系统设置 → 辅助功能」中下载日语系统声音。
 
 ## 阅读顺序
 
@@ -66,7 +79,7 @@ Picnic 通过 ACP 会话设置模型和档位，不把 `--model` 或 `--effort` 
 
 ```sh
 swift test                                   # 默认离线，不开相机
-PICNIC_RENDER=1 swift test --filter exampleWindow # 离屏渲染 .build/{Example,Reveal,Romaji,Filter,Guides,Confirm,Preview,Saved,Immersive,SettingsPage,Settings}.png
+PICNIC_RENDER=1 swift test --filter exampleWindow # 离屏渲染到 .build/，含 ReadAloud.png 和 SpeechSettings.png
 ```
 
 如需验证真实送译，`PICNIC_TEST_SAMPLE=1 swift test --filter liveSample` 会调用 agy 一次，只发送自制样图和指令，可能消耗额度。
