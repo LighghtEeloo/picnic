@@ -7,6 +7,7 @@
     <key>CFBundleIdentifier</key><string>local.picnic.reader</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>CFBundleShortVersionString</key><string>0.0.1</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSCameraUsageDescription</key><string>连接相机以在本机预览书页。确认送译后才向 agy 提交选区内的静态图片。</string>
