@@ -173,6 +173,7 @@ func exampleWindow() async throws {
     let entry = try await store.save(png: #require(Frame.png(Example.image)), page: .lines(Example.lines), region: .spread)
     await reader.refreshPages()
     await reader.openPage(entry)
+    #expect(reader.nextPage == .resumeCamera)
     host.layoutSubtreeIfNeeded()
     host.cacheDisplay(in: host.bounds, to: rep)
     try #require(rep.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("Saved.png"))
@@ -196,6 +197,15 @@ func exampleWindow() async throws {
     host.layoutSubtreeIfNeeded()
     host.cacheDisplay(in: host.bounds, to: rep)
     try #require(rep.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("SettingsPage.png"))
+
+    await reader.openPage(entry)
+    reader.toggleLine(1)
+    #expect(reader.nextPage == .chooseImage)
+    await Task.yield()
+    host.layoutSubtreeIfNeeded()
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try #require(rep.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("SavedImage.png"))
+    reader.end()
 
     let config = NSHostingView(rootView: AgentSettings(reader: reader).buttonStyle(ActionStyle())
         .foregroundStyle(Color.ink).background(Color.paper).environment(\.colorScheme, .light))

@@ -214,7 +214,7 @@ struct PageTests {
         #expect(!reader.pageReadingCommand(from: nil))
         #expect(speech.requests.isEmpty)
         let png = try #require(Frame.png(frozen))
-        #expect(reader.sheet == nil && frozen.width == 960 && !reader.framing)
+        #expect(reader.sheet == nil && frozen.width == 960 && !reader.framing && reader.nextPage == nil)
         #expect(reader.canPerformPrimary && !reader.canSwitch && reader.primaryTitle == "确认并送译")
         reader.primaryAction(from: try space(repeating: true))
         #expect(!reader.busy && reader.pending === frozen && reader.shot == nil)
@@ -229,11 +229,12 @@ struct PageTests {
         #expect(reader.frame === other && reader.visible === frozen)
         #expect(try await store.entries().isEmpty)
         reader.primaryAction(from: try space())
-        #expect(reader.pending == nil && reader.shot === frozen && !reader.canPerformPrimary)
+        #expect(reader.pending == nil && reader.shot === frozen && !reader.canPerformPrimary && reader.nextPage == nil)
         reader.primaryAction(from: try space())
         try await waitForReply(reader)
         reader.primaryAction(from: try space(repeating: true))
-        #expect(reader.readyForNext && reader.shot === frozen)
+        #expect(reader.nextPage == .reframe && reader.shot === frozen)
+        #expect(reader.primaryTitle == "继续翻译下一页")
         let entry = try #require(reader.entries.first)
         #expect(await translator.received == [png])
         #expect(try Data(contentsOf: entry.folder.appending(path: "page.png")) == png)
@@ -241,7 +242,9 @@ struct PageTests {
 
         reader.togglePageReading()
         #expect(reader.speech.target == .page(2))
-        reader.reframe()
+        reader.primaryAction(from: try space())
+        #expect(reader.framing && reader.visible === other && reader.nextPage == nil)
+        #expect(await translator.received == [png])
         #expect(reader.speech.target == nil && speech.current == nil && reader.previous)
         reader.sheet = .previous
         reader.listen(to: 2)
@@ -251,8 +254,9 @@ struct PageTests {
         reader.lineFocus.toggle(1)
         await reader.openPage(entry)
         #expect(!reader.canPerformPrimary && !reader.canTranslate && reader.lineFocus.selectedID == nil)
+        #expect(reader.nextPage == .resumeCamera)
         reader.primaryAction(from: try space())
-        #expect(!reader.busy && reader.pending == nil)
+        #expect(!reader.busy && reader.pending == nil && reader.selectedEntry?.id == entry.id)
         reader.togglePageReading()
         #expect(speech.requests.last?.text == "うん。")
         reader.newTranslation()
@@ -271,10 +275,36 @@ struct PageTests {
         #expect(reopened.lines.map(\.romaji) == lines.map(\.romaji))
         #expect(reopened.lines[0].panelRow == 1 && reopened.lines[2].unclear)
         #expect(reopened.lines[0].box == lines[0].box)
-        #expect(!reopened.canTranslate && reopened.device == nil)
+        #expect(!reopened.canTranslate && reopened.device == nil && reopened.nextPage == .chooseImage)
         reopened.newTranslation()
         #expect(reopened.isSettingsPage && reopened.visible === Example.image && reopened.selectedEntry == nil)
-        #expect(!reopened.canTranslate && reopened.entries.count == 1)
+        #expect(!reopened.canTranslate && reopened.entries.count == 1 && reopened.nextPage == nil)
+        #expect(await translator.received.count == 1)
+    }
+
+    @Test func continuingFromAStillPageNeedsANewImageAndFreshConsent() async throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let image = directory.appending(path: "page.png")
+        try #require(Frame.png(Example.image)).write(to: image)
+        let translator = SampleTranslator(lines: [])
+        let reader = Reader(defaults: defaults, store: PageStore(directory: directory.appending(path: "pages"))) {
+            _, _ in translator
+        }
+        await reader.openPhoto(image)
+        #expect(reader.nextPage == nil)
+        reader.translate()
+        reader.primaryAction()
+        try await waitForReply(reader)
+        #expect(reader.silent && reader.nextPage == .chooseImage && reader.device == nil)
+        await reader.openPhoto(image)
+        #expect(reader.framing && reader.shot == nil && reader.nextPage == nil)
+        reader.translate()
+        #expect(reader.pending != nil && !reader.busy)
         #expect(await translator.received.count == 1)
     }
 
@@ -311,7 +341,7 @@ struct PageTests {
         reader.translate()
         reader.primaryAction()
         try await waitForReply(reader)
-        #expect(reader.hasText && reader.failure != nil)
+        #expect(reader.hasText && reader.failure != nil && reader.nextPage == nil)
         reader.translate()
         reader.stop()
         #expect(try await store.entries().isEmpty)

@@ -37,6 +37,11 @@ final class LineFocus {
 @MainActor @Observable
 final class Reader {
     private enum Source { case settingsPage, still, camera(CameraOption) }
+    enum NextPage {
+        case reframe, resumeCamera, chooseImage
+
+        var title: String { self == .chooseImage ? "继续翻译下一页…" : "继续翻译下一页" }
+    }
     enum Sheet: String, Identifiable {
         case inspect, previous, settings, speech
         var id: String { rawValue }
@@ -158,10 +163,15 @@ final class Reader {
     var canPerformPrimary: Bool { idle && !isSettingsPage && savedRegion == nil && visible != nil }
     var canTranslate: Bool { canPerformPrimary && pending == nil }
     var hasText: Bool { !lines.isEmpty || silent }
-    var readyForNext: Bool { savedRegion == nil && device != nil && shot != nil && !busy && failure == nil }
+    var nextPage: NextPage? {
+        guard shot != nil, pending == nil, !busy, failure == nil else { return nil }
+        guard device != nil else { return .chooseImage }
+        return savedRegion == nil ? .reframe : .resumeCamera
+    }
+
     var primaryTitle: String {
         if pending != nil { return "确认并送译" }
-        if readyForNext { return "下一页取景" }
+        if nextPage == .reframe { return NextPage.reframe.title }
         if shot == nil { return "翻译选区" }
         return failure == nil ? "重新翻译" : "重试本页"
     }
@@ -174,7 +184,7 @@ final class Reader {
                   !(event.window?.firstResponder is NSTextView) else { return }
         }
         if pending != nil { approve() }
-        else if readyForNext { reframe() }
+        else if nextPage == .reframe { reframe() }
         else { translate() }
     }
 

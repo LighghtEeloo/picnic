@@ -254,12 +254,25 @@ struct Desk: View {
                     }
                 }
             } else if reader.visible != nil {
-                if reader.readyForNext {
+                if reader.nextPage == .reframe {
                     Button("重译本页") { reader.translate() }
                 } else if reader.shot != nil && reader.frame != nil {
                     Button("重新取景") { reader.reframe() }
                 }
                 primaryButton
+            }
+            // Only a fresh camera translation uses Space to return to framing.
+            if let next = reader.nextPage, next != .reframe {
+                Button(next.title) {
+                    if next == .resumeCamera { reader.newTranslation() }
+                    else {
+                        reader.speech.stop()
+                        importing = true
+                    }
+                }
+                .buttonStyle(ActionStyle(primary: true))
+                .disabled(!reader.canSwitch)
+                .help(next == .resumeCamera ? "回到相机取景，不发送图片" : "选择下一张图片，不发送当前页")
             }
         }
         .font(.system(size: 13))
@@ -298,7 +311,7 @@ struct Desk: View {
                 keyHint("空格")
             }
         }
-        .buttonStyle(ActionStyle(primary: true))
+        .buttonStyle(ActionStyle(primary: reader.nextPage != .chooseImage))
         .disabled(!reader.canPerformPrimary)
     }
 }
