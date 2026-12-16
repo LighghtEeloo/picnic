@@ -98,6 +98,10 @@ final class SpeechPlayer {
 
     var voices: [SpeechVoice] { engine.voices }
     var continuous: Bool { if case .page = target { true } else { false } }
+    var pageReadingTitle: String {
+        guard continuous else { return "朗读本页" }
+        return paused ? "继续朗读" : "暂停朗读"
+    }
 
     func stop() {
         resetTransport()

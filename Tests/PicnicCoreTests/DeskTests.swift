@@ -94,7 +94,7 @@ func exampleWindow() async throws {
         .deletingLastPathComponent().appendingPathComponent(".build/Example.png")
     try #require(rep.representation(using: .png, properties: [:])).write(to: url)
 
-    reader.togglePageReading()
+    try #require(reader.handleReadingKey(try readingKey(kVK_ANSI_E)))
     reader.stepLine(forward: true)
     reader.stepLine(forward: true)
     #expect(reader.lineFocus.selectedID == 3)

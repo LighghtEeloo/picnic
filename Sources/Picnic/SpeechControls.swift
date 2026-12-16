@@ -37,22 +37,22 @@ struct SpeechControls: View {
         HStack(spacing: 0) {
             if player.continuous {
                 control("backward.end.fill", "上一句  ↑") { reader.stepLine(forward: false) }
-                control(player.paused ? "play.fill" : "pause.fill", player.paused ? "继续  P" : "暂停  P") {
-                    reader.togglePageReading()
+            }
+            Button { reader.togglePageReading() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: player.continuous && !player.paused ? "pause.fill" : "play.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    if !compact && !player.continuous { Text(player.pageReadingTitle).fontWeight(.medium) }
+                    if reader.canUsePageReadingShortcut { keyHint("E").accessibilityHidden(true) }
                 }
+                .padding(.horizontal, player.continuous ? 6 : 10).frame(height: 29).contentShape(Rectangle())
+            }
+            .disabled(!reader.canReadPage)
+            .help(player.continuous ? player.pageReadingTitle : "从选中句开始朗读，未选句时从头读")
+            .accessibilityLabel(player.pageReadingTitle)
+            if player.continuous {
                 control("forward.end.fill", "下一句  ↓") { reader.stepLine(forward: true) }
                 control("stop.fill", "停止朗读  S") { player.stop() }
-            } else {
-                Button { reader.togglePageReading() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.fill").font(.system(size: 11))
-                        if !compact { Text("朗读本页").fontWeight(.medium) }
-                    }
-                    .padding(.horizontal, 10).frame(height: 29).contentShape(Rectangle())
-                }
-                .disabled(!reader.canReadPage)
-                .help("朗读本页  P  ·  从选中句开始")
-                .accessibilityLabel("朗读本页")
             }
             Divider().frame(height: 14)
             control("chevron.down", "朗读设置") { settings.toggle() }
@@ -195,7 +195,7 @@ struct SpeechSettingsView: View {
                 Button("恢复默认") { reader.speechSettings = SpeechSettings() }
                     .disabled(options == SpeechSettings())
             }
-            Text("R 重听  ·  ⇧R 慢读  ·  P 连读 / 暂停  ·  S 停止")
+            Text("R 重听  ·  ⇧R 慢读  ·  E 连读 / 暂停  ·  S 停止")
                 .font(.caption).foregroundStyle(Color.muted)
         }
     }

@@ -58,6 +58,9 @@ struct PicnicApp: App {
                     .keyboardShortcut(",").disabled(!reader.canSwitch)
             }
             CommandMenu("阅读") {
+                Button(reader.speech.pageReadingTitle) { reader.pageReadingCommand(from: NSApp.currentEvent) }
+                    .keyboardShortcut("e", modifiers: [])
+                    .disabled(!reader.canUsePageReadingShortcut)
                 Button("朗读设置…") { reader.sheet = .speech }
                     .disabled(!reader.canSwitch)
                 Button(reader.primaryTitle) { reader.primaryAction(from: NSApp.currentEvent) }
@@ -268,7 +271,7 @@ struct Desk: View {
         HStack(spacing: 14) {
             if reader.showNotes && !reader.lines.isEmpty {
                 HStack(spacing: 5) { keyHint("↑ ↓"); Text("选句看译文") }
-                HStack(spacing: 5) { keyHint("R"); Text("朗读") }
+                HStack(spacing: 5) { keyHint("R"); Text("读本句") }
                 if let id = reader.lineFocus.anchorID,
                    reader.lines.contains(where: { $0.order == id && reader.visibleKinds.contains($0.kind) }) {
                     HStack(spacing: 5) {
@@ -298,12 +301,12 @@ struct Desk: View {
         .buttonStyle(ActionStyle(primary: true))
         .disabled(!reader.canPerformPrimary)
     }
+}
 
-    private func keyHint(_ key: String) -> some View {
-        Text(key).font(.caption).padding(.horizontal, 4).padding(.vertical, 1)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke().opacity(0.5))
-            .fixedSize()
-    }
+func keyHint(_ key: String) -> some View {
+    Text(key).font(.caption).padding(.horizontal, 4).padding(.vertical, 1)
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke().opacity(0.5))
+        .fixedSize()
 }
 
 private struct PageMenu: View {

@@ -1,7 +1,27 @@
 import Carbon.HIToolbox
 import SwiftUI
 
+private extension NSWindow {
+    var acceptsReadingKeys: Bool {
+        isKeyWindow && isMainWindow && attachedSheet == nil && !(firstResponder is NSTextView)
+    }
+}
+
 extension Reader {
+    var canUsePageReadingShortcut: Bool { canSwitch && canReadPage }
+
+    // The menu can also receive a key equivalent outside the desk's local monitor.
+    @discardableResult
+    func pageReadingCommand(from event: NSEvent?) -> Bool {
+        guard canUsePageReadingShortcut else { return false }
+        if let event, event.type == .keyDown {
+            if let window = event.window, !window.acceptsReadingKeys { return false }
+            if event.isARepeat { return true }
+        }
+        togglePageReading()
+        return true
+    }
+
     /// Only plain reading keys and Shift+R. Arrows may also carry .numericPad and .function.
     func handleReadingKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown,
@@ -18,9 +38,8 @@ extension Reader {
         case kVK_ANSI_R:
             guard readingPageVisible, !previous, showNotes, let id = lineFocus.selectedID else { return false }
             if !event.isARepeat { listen(to: id, slow: shift) }
-        case kVK_ANSI_P:
-            guard readingPageVisible, !previous, canReadPage else { return false }
-            if !event.isARepeat { togglePageReading() }
+        case kVK_ANSI_E:
+            return pageReadingCommand(from: event)
         case kVK_ANSI_S:
             guard speech.target != nil else { return false }
             if !event.isARepeat { speech.stop() }
@@ -51,8 +70,7 @@ struct ReadingKeyMonitor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let anchor = NSView()
         context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak reader, weak anchor] event in
-            guard let window = anchor?.window, window === event.window, window.isKeyWindow,
-                  window.attachedSheet == nil, !(window.firstResponder is NSTextView),
+            guard let window = anchor?.window, window === event.window, window.acceptsReadingKeys,
                   reader?.handleReadingKey(event) == true else { return event }
             return nil
         }

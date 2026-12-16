@@ -105,7 +105,7 @@ struct SpeechTests {
             #expect(engine.requests.last?.text == "つぎのえきでおりようか。")
             #expect(engine.requests.last?.rate == 1.2 * 0.75)
             #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_R, repeating: true)))
-            #expect(!reader.handleReadingKey(try readingKey(kVK_ANSI_P, modifiers: .command)))
+            #expect(!reader.handleReadingKey(try readingKey(kVK_ANSI_E, modifiers: .command)))
             #expect(engine.requests.count == 3)
             #expect(reader.lineFocus.selectedID == 3)
             #expect(reader.handleReadingKey(try readingKey(kVK_Return)))
@@ -125,10 +125,37 @@ struct SpeechTests {
         }
     }
 
+    @Test func pageReadingKeyAndMenuShareOneAction() async throws {
+        try await withReader { reader, _ in
+            let e = try readingKey(kVK_ANSI_E)
+            reader.toggleLine(3)
+            reader.toggleImmersion()
+            #expect(reader.canUsePageReadingShortcut && reader.speech.pageReadingTitle == "朗读本页")
+            #expect(!reader.handleReadingKey(try readingKey(kVK_ANSI_P)))
+            #expect(!reader.handleReadingKey(try readingKey(kVK_ANSI_E, modifiers: .shift)))
+            #expect(reader.handleReadingKey(e))
+            #expect(reader.speech.target == .page(3) && reader.speech.pageReadingTitle == "暂停朗读")
+            #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_E, repeating: true)))
+            #expect(!engine.paused && engine.requests.count == 1)
+            #expect(reader.pageReadingCommand(from: nil))
+            #expect(engine.paused && reader.speech.pageReadingTitle == "继续朗读")
+            #expect(reader.handleReadingKey(e))
+            #expect(!engine.paused && engine.requests.count == 1)
+            #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_S)))
+            #expect(reader.speech.target == nil && reader.speech.pageReadingTitle == "朗读本页")
+            reader.sheet = .speech
+            #expect(!reader.handleReadingKey(e) && !reader.pageReadingCommand(from: nil))
+            reader.sheet = nil
+            reader.showNotes = false
+            #expect(!reader.handleReadingKey(e) && !reader.pageReadingCommand(from: nil))
+            #expect(engine.requests.count == 1)
+        }
+    }
+
     @Test func followLiveOrderAndKeepPauseAcrossSelectionChanges() async throws {
         try await withReader { reader, _ in
             reader.readingOrder.pages = .leftToRight
-            let play = try readingKey(kVK_ANSI_P)
+            let play = try readingKey(kVK_ANSI_E)
             #expect(reader.handleReadingKey(play))
             #expect(reader.speech.target == .page(4))
             engine.finish()
