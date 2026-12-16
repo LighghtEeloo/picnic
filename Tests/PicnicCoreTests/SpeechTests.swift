@@ -110,6 +110,52 @@ struct SpeechTests {
         }
     }
 
+    @Test func spaceContinuesAutoReadWithoutRestartingOrAddingARepeat() async throws {
+        try await withReader { reader, _ in
+            let space = try readingKey(kVK_Space)
+            reader.visibleKinds = [.dialogue]
+            reader.speechSettings.autoRead = true
+            reader.speechSettings.repeatLines = true
+            reader.toggleLine(4)
+            #expect(reader.speech.target == .single(4))
+            #expect(reader.handleReadingKey(space))
+            #expect(reader.speech.target == .page(4) && reader.lineFocus.selectedID == 4)
+            #expect(reader.spaceAction == .pause && engine.requests.count == 1)
+            #expect(reader.handleReadingKey(space) && engine.paused)
+            #expect(reader.handleReadingKey(space) && !engine.paused)
+            #expect(engine.requests.count == 1)
+            engine.finish()
+            #expect(reader.speech.target == .page(4) && engine.requests.count == 2)
+            engine.finish()
+            #expect(reader.speech.target == .page(5) && engine.requests.count == 3)
+            engine.finish()
+            #expect(!reader.lineFocus.readToEnd)
+            engine.finish()
+            #expect(reader.speech.target == nil && reader.lineFocus.readToEnd)
+            #expect(engine.requests.count == 4)
+        }
+    }
+
+    @Test func explicitRestartAndCancelledAutoReadNeverAdvanceFromAnOldCallback() async throws {
+        try await withReader { reader, _ in
+            reader.speechSettings.autoRead = true
+            reader.toggleLine(1)
+            let original = try #require(engine.current)
+            reader.togglePageReading(fromStart: true)
+            original(.finished)
+            #expect(reader.speech.target == .page(1) && engine.requests.count == 2)
+            reader.speech.stop()
+            reader.toggleLine(2)
+            let stale = try #require(engine.current)
+            #expect(reader.handleReadingKey(try readingKey(kVK_Space)))
+            #expect(reader.speech.target == .page(2) && engine.requests.count == 3)
+            #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_S)))
+            stale(.finished)
+            #expect(reader.speech.target == nil && !reader.lineFocus.readToEnd)
+            #expect(engine.requests.count == 3)
+        }
+    }
+
     @Test func repeatAndSlowReadFollowSingleFocus() async throws {
         try await withReader { reader, defaults in
             let r = try readingKey(kVK_ANSI_R)

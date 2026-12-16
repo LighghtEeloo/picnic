@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 import Testing
 import PicnicCore
@@ -71,6 +72,24 @@ struct VoicevoxLookaheadTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         try #require(condition())
+    }
+
+    @Test func spaceKeepsPendingAutoReadSynthesisAndStartsLookahead() async throws {
+        try await withReader { reader in
+            vox.held = [0]
+            reader.speechSettings.autoRead = true
+            reader.toggleLine(1)
+            try await waitFor { vox.requests.count == 1 }
+            #expect(reader.handleReadingKey(try readingKey(kVK_Space)))
+            #expect(reader.speech.target == .page(1) && reader.speech.voicevox.preparing)
+            vox.held.remove(0)
+            try await waitFor { !vox.played.isEmpty && vox.requests.count >= 2 }
+            #expect(vox.played == [0] && vox.cancelled.isEmpty)
+            #expect(vox.duringPlayback == [false, true] && reader.lineFocus.selectedID == 1)
+            vox.finish()
+            try await waitFor { vox.played.count == 2 }
+            #expect(vox.played == [0, 1] && reader.speech.target == .page(2))
+        }
     }
 
     @Test func prepareOnlyNextReadableLineAndReuseBothWavesOnRepeat() async throws {

@@ -134,6 +134,15 @@ final class SpeechPlayer {
         if !paused { start() }
     }
 
+    // Keep the in-flight synthesis or playback and its ticket. The completion
+    // in start() reads the continuation at the moment the utterance finishes.
+    func continueAsPage(_ id: Int, finished: @escaping @MainActor () -> Void) -> Bool {
+        guard target == .single(id), pending != nil else { return false }
+        target = .page(id)
+        continuation = finished
+        return true
+    }
+
     private func start() {
         guard let pending else { return }
         let token = ticket
@@ -238,29 +247,39 @@ extension Reader {
         let index = ordered.firstIndex { $0.order == start } ?? 0
         guard let first = ordered[index...].first(where: { kinds.contains($0.kind) })
                 ?? ordered.first(where: { kinds.contains($0.kind) }) else { return }
-        playPageLine(first)
+        if speechSettings.autoRead, first.order == start,
+           speech.continueAsPage(first.order, finished: { [weak self] in
+               self?.didReadPageLine(first, repeated: false)
+           }) {
+            refreshLookahead()
+        } else {
+            playPageLine(first)
+        }
     }
 
     private func playPageLine(_ line: Line, paused: Bool = false, repeated: Bool = false) {
         lineFocus.select(line.order)
         speech.play(speechSettings.request(for: line), target: .page(line.order), paused: paused) { [weak self] in
-            guard let self else { return }
-            guard (!repeated && self.speechSettings.repeatLines) || self.nextSpokenLine != nil else {
-                self.finishPageReading()
-                return
-            }
-            self.speech.afterGap(self.speechSettings.gap.seconds) { [weak self] in
-                guard let self else { return }
-                if !repeated && self.speechSettings.repeatLines && self.pageKinds.contains(line.kind) {
-                    self.playPageLine(line, repeated: true)
-                } else if let next = self.nextSpokenLine {
-                    self.playPageLine(next)
-                } else {
-                    self.finishPageReading()
-                }
-            }
+            self?.didReadPageLine(line, repeated: repeated)
         }
         refreshLookahead()
+    }
+
+    private func didReadPageLine(_ line: Line, repeated: Bool) {
+        guard (!repeated && speechSettings.repeatLines) || nextSpokenLine != nil else {
+            finishPageReading()
+            return
+        }
+        speech.afterGap(speechSettings.gap.seconds) { [weak self] in
+            guard let self else { return }
+            if !repeated && self.speechSettings.repeatLines && self.pageKinds.contains(line.kind) {
+                self.playPageLine(line, repeated: true)
+            } else if let next = self.nextSpokenLine {
+                self.playPageLine(next)
+            } else {
+                self.finishPageReading()
+            }
+        }
     }
 
     private var nextSpokenLine: Line? {
