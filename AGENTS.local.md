@@ -53,6 +53,44 @@ Picnic is a native macOS app for reading printed Japanese manga.
 - Set the release version in `Info.plist` (`CFBundleShortVersionString`).
   Use `CFBundleVersion` for the build number.
 - Before pushing `main`, verify a clean working tree, branch `main`, upstream tracking, and any leftover stashes.
+- Keep signing and notarization credentials in the local macOS Keychain only;
+  never commit Apple IDs, app-specific passwords, or API keys to the repository.
+  One-time local notarization setup:
+
+  ```sh
+  xcrun notarytool store-credentials <profile> --apple-id <apple-id> --team-id <team-id>
+  ```
+
+- Standard publish flow for version `<version>` (e.g. `0.0.8`):
+
+  1. Run `swift test` with `PICNIC_TEST_SAMPLE` unset and ensure `main` is clean and committed.
+  2. Build, Developer ID sign, notarize, staple, and package the universal archive:
+
+     ```sh
+     NOTARY_PROFILE=<profile> ./scripts/release.sh
+     ```
+
+  3. Push `main`, create the annotated tag, and publish the GitHub Release with the archive and SHA-256 checksum:
+
+     ```sh
+     git push origin main
+     git tag -a v<version> -m "Picnic <version>"
+     git push origin v<version>
+     gh release create v<version> \
+       .build/Picnic-<version>.zip \
+       .build/Picnic-<version>.zip.sha256 \
+       --repo LighghtEeloo/picnic \
+       --title "Picnic v<version>" \
+       --generate-notes
+     ```
+
+  4. Update `version` and `sha256` (from `.build/Picnic-<version>.zip.sha256`) in `Casks/picnic.rb`
+     of `LighghtEeloo/homebrew-tap`, push to `main`, and verify the cask:
+
+     ```sh
+     brew audit --cask --strict --online lighghteeloo/tap/picnic
+     brew livecheck lighghteeloo/tap/picnic
+     ```
 
 ## Verification
 
