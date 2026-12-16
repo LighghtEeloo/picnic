@@ -9,6 +9,8 @@ enum VoicevoxFailure: String, Error {
     case extract = "无法解压官方安装包，请检查可用空间后重试。"
     case missing = "引擎缓存不完整，请在朗读设置中重新安装。"
     case launch = "VOICEVOX 未能启动，请重试或改用系统语音。"
+    case voiceList = "VOICEVOX 已启动，但无法读取音色列表。请重试或改用系统语音。"
+    case noSpeechVoices = "VOICEVOX 已启动，但没有可用于朗读的音色。请改用系统语音。"
     case synthesis = "VOICEVOX 未能合成这句日文，请重试或改用系统语音。"
     case remove = "未能移除 VOICEVOX 缓存，请重试。"
 }

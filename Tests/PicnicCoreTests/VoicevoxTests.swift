@@ -19,7 +19,7 @@ private final class VoicevoxHTTP: URLProtocol, @unchecked Sendable {
         switch url.path {
         case "/speakers":
             #expect(request.httpMethod == "GET")
-            response = #"[{"name":"声","styles":[{"name":"通常","id":3,"type":"talk"},{"name":"歌","id":10,"type":"sing"},{"name":"小声","id":7}]}]"#
+            response = #"[{"name":"声","styles":[{"name":"通常","id":3,"type":"talk"},{"name":"歌","id":10,"type":"sing"},{"name":"小声","id":7,"type":"streaming_talk"}]}]"#
         case "/audio_query":
             #expect(request.httpMethod == "POST")
             #expect(query == [.init(name: "speaker", value: "7"), .init(name: "text", value: "うみ + 海 & 空？")])
@@ -90,6 +90,33 @@ struct VoicevoxTests {
         try await package.install(parts: parts, download: { part, url, _, _ in
             try fragments[Int(part.suffix)!].write(to: url)
         }, report: { _ in })
+    }
+
+    @Test func streamingOnlyCatalogProvidesSpokenVoices() throws {
+        let json = #"""
+        [{"name":"四国めたん","styles":[
+            {"name":"ノーマル","id":2,"type":"streaming_talk"},
+            {"name":"あまあま","id":0,"type":"streaming_talk"}
+        ]}]
+        """#
+        #expect(try VoicevoxServer.speechVoices(from: Data(json.utf8)) == [
+            SpeechVoice(id: "2", name: "四国めたん · ノーマル"),
+            SpeechVoice(id: "0", name: "四国めたん · あまあま")
+        ])
+        let legacy = #"[{"name":"声","styles":[{"name":"通常","id":1}]}]"#
+        #expect(try VoicevoxServer.speechVoices(from: Data(legacy.utf8)) == [SpeechVoice(id: "1", name: "声 · 通常")])
+    }
+
+    @Test func distinguishCatalogErrorsFromLaunchFailure() {
+        let singing = #"[{"name":"声","styles":[{"name":"歌","id":4,"type":"sing"},{"name":"不明","id":7,"type":"unknown"}]}]"#
+        for json in ["[]", singing] {
+            #expect(throws: VoicevoxFailure.noSpeechVoices) {
+                try VoicevoxServer.speechVoices(from: Data(json.utf8))
+            }
+        }
+        #expect(throws: VoicevoxFailure.voiceList) {
+            try VoicevoxServer.speechVoices(from: Data(#"[{"name":"声"}]"#.utf8))
+        }
     }
 
     @Test func installLocalFixtureQueryAndRemoveOnlyOwnedFiles() async throws {

@@ -109,9 +109,34 @@ final class VoicevoxServer {
     }
 
     private struct Speaker: Decodable {
-        struct Style: Decodable { let name: String; let id: Int; let type: String? }
+        struct Style: Decodable {
+            let name: String
+            let id: Int
+            let type: String?
+
+            var supportsSpeech: Bool {
+                // 0.26.2 reports streaming_talk. Older engines can omit the type.
+                switch type {
+                case nil, "talk", "streaming_talk": true
+                default: false
+                }
+            }
+        }
         let name: String
         let styles: [Style]
+    }
+
+    static func speechVoices(from data: Data) throws -> [SpeechVoice] {
+        guard let speakers = try? JSONDecoder().decode([Speaker].self, from: data) else {
+            throw VoicevoxFailure.voiceList
+        }
+        let voices = speakers.flatMap { speaker in
+            speaker.styles.filter(\.supportsSpeech).map {
+                SpeechVoice(id: String($0.id), name: speaker.name + " · " + $0.name)
+            }
+        }
+        guard !voices.isEmpty else { throw VoicevoxFailure.noSpeechVoices }
+        return voices
     }
 
     func voices() async throws -> [SpeechVoice] {
@@ -124,14 +149,12 @@ final class VoicevoxServer {
         }
         guard child === process else { throw CancellationError() }
         guard port != nil, child.isRunning else { shutdown(); throw VoicevoxFailure.launch }
-        let data = try await send("/speakers")
-        let speakers = try JSONDecoder().decode([Speaker].self, from: data)
-        catalog = speakers.flatMap { speaker in
-            speaker.styles.filter { $0.type == nil || $0.type == "talk" }.map {
-                SpeechVoice(id: String($0.id), name: speaker.name + " · " + $0.name)
-            }
-        }
-        guard !catalog.isEmpty else { throw VoicevoxFailure.launch }
+        let data = try? await send("/speakers")
+        try Task.checkCancellation()
+        guard child === process else { throw CancellationError() }
+        guard child.isRunning else { throw VoicevoxFailure.launch }
+        guard let data else { throw VoicevoxFailure.voiceList }
+        catalog = try Self.speechVoices(from: data)
         return catalog
     }
 

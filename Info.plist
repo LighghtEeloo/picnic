@@ -5,8 +5,8 @@
     <key>CFBundleName</key><string>Picnic</string>
     <key>CFBundleExecutable</key><string>Picnic</string>
     <key>CFBundleIdentifier</key><string>local.picnic.reader</string>
-    <key>CFBundleVersion</key><string>3</string>
-    <key>CFBundleShortVersionString</key><string>0.0.3</string>
+    <key>CFBundleVersion</key><string>4</string>
+    <key>CFBundleShortVersionString</key><string>0.0.4</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
