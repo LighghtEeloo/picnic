@@ -40,6 +40,18 @@ brew upgrade --cask lighghteeloo/tap/picnic
 普通升级保留设置、本机书页和 VOICEVOX 缓存。卸载或重装时请留意 [`--zap`](https://docs.brew.sh/Manpage)：
 当前 Picnic Cask 会把书页和引擎目录一起移到废纸篓。要保留书页，请勿使用此选项。
 
+### Nix
+
+```sh
+# 直接运行
+nix run github:LighghtEeloo/picnic
+
+# 安装到当前 profile
+nix profile install github:LighghtEeloo/picnic
+```
+
+在 `nix-darwin` 或 Home Manager 中，可将 `github:LighghtEeloo/picnic` 加入 flake inputs，并把 `inputs.picnic.packages.${pkgs.system}.default` 添加到 `environment.systemPackages` 或 `home.packages`。该 flake 直接拉取官方签名并公证的 Release 压缩包，保留 Developer ID 签名与票据。
+
 ### GitHub Releases
 
 从 [Releases](https://github.com/LighghtEeloo/picnic/releases/latest) 下载 `Picnic-<version>.zip`，解压后将 `Picnic.app` 拖入「应用程序」文件夹即可使用。

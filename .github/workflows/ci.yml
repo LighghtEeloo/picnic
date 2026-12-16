@@ -29,3 +29,24 @@ jobs:
         run: |
           ./build.sh
           codesign --verify --deep --strict --verbose=2 .build/Picnic.app
+
+  nix:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: DeterminateSystems/nix-installer-action@main
+
+      - name: Check and build Nix flake
+        run: |
+          nix flake check --no-write-lock-file
+          nix build --no-write-lock-file .#picnic
+
+      - name: Verify signed app bundle from Nix output
+        run: |
+          codesign --verify --deep --strict --verbose=2 result/Applications/Picnic.app
+          xcrun stapler validate result/Applications/Picnic.app
+          test -x result/bin/picnic

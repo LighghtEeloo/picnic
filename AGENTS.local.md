@@ -92,6 +92,15 @@ Picnic is a native macOS app for reading printed Japanese manga.
      brew livecheck lighghteeloo/tap/picnic
      ```
 
+  5. Sync `flake.nix` from the packaged archive and push `main` after the GitHub Release is live:
+
+     ```sh
+     ./scripts/release.sh --update-flake
+     git add flake.nix
+     git commit -m "repo: update flake.nix for v<version>"
+     git push origin main
+     ```
+
 ## Verification
 
 - Run `swift test` with `PICNIC_TEST_SAMPLE` unset for offline tests. Build the app with `./build.sh`.
