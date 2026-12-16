@@ -413,12 +413,16 @@ struct PageTests {
 
     @Test func pagesSortNewestFirstAndCanBeRemovedInFinder() async throws {
         let store = PageStore(directory: directory)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
         let png = try #require(Frame.png(Example.image))
         let last = try await store.save(png: png, page: .silent, region: .single)
         let first = try await store.save(png: png, page: .lines(lines), region: .spread,
                                          date: Date.now.addingTimeInterval(-86400))
-        let reader = Reader(store: store)
+        let reader = Reader(defaults: defaults, store: store)
         await reader.refreshPages()
         #expect(reader.entries.map(\.id) == [last.id, first.id])
         await reader.openPage(last)

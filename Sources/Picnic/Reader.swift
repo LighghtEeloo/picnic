@@ -134,9 +134,9 @@ final class Reader {
     private var confirmed = false
     private var request: Task<Void, Never>?
     private var ticket = UUID()
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard, camera: any CameraInput = Camera(),
+    init(defaults: UserDefaults, camera: any CameraInput = Camera(),
          store: PageStore = PageStore(),
          speechEngine: any SpeechEngine = SystemSpeechEngine(),
          voicevox: VoicevoxEngine = VoicevoxEngine(),

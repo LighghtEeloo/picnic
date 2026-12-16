@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class PicnicDelegate: NSObject, NSApplicationDelegate {
-    let reader = Reader()
+    let reader = Reader(defaults: PicnicPreferences.shared)
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let vox = reader.speech.voicevox
@@ -175,6 +175,7 @@ struct Desk: View {
         .alert("Picnic", isPresented: Binding(get: { reader.notice != nil }, set: { if !$0 { reader.notice = nil } })) {
             Button("知道了", role: .cancel) {}
         } message: { Text(reader.notice ?? "") }
+        .defaultAppStorage(reader.defaults)
     }
 
     private var header: some View {

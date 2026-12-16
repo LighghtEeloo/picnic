@@ -5,11 +5,14 @@ import Testing
 import PicnicCore
 
 @MainActor
-@Test func outgoingAnnotationsSurviveSourceChange() async {
+@Test func outgoingAnnotationsSurviveSourceChange() async throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
     let camera = SimulatedCamera()
     let device = CameraOption(id: "mock", name: "Aurora")
     camera.devices = [device]
-    let reader = Reader(camera: camera)
+    let reader = Reader(defaults: defaults, camera: camera)
     let rows = Annotation.located(reader.lines)
     await reader.connect(device)
     #expect(Annotation.located(reader.lines).isEmpty)
@@ -41,7 +44,10 @@ import PicnicCore
 
 @MainActor
 @Test func previewRequiresConsent() async throws {
-    let model = Reader()
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = Reader(defaults: defaults)
     #expect(!model.canPerformTranslation && !model.canTranslate)
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     defer { try? FileManager.default.removeItem(at: url) }
@@ -85,7 +91,7 @@ func exampleWindow() async throws {
     let reader = Reader(defaults: defaults, camera: camera, store: store, speechEngine: speech, voicevox: vox)
     func desk(_ width: CGFloat, _ height: CGFloat) -> some View {
         Desk(reader: reader).frame(width: width, height: height)
-            .defaultAppStorage(defaults).environment(\.colorScheme, .light)
+            .environment(\.colorScheme, .light)
     }
     let host = NSHostingView(rootView: desk(1220, 760))
     host.frame = NSRect(x: 0, y: 0, width: 1220, height: 760)
