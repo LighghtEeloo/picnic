@@ -1,15 +1,56 @@
-# Picnic
+<p align="center">
+  <img src="Assets/AppIcon.svg" width="96" height="96" alt="Picnic 图标">
+</p>
 
-在 Mac 上对照纸质日漫读日文，点一句看一句中文。连接相机或打开图片，手动选取要翻译的书页。
+<h1 align="center">Picnic</h1>
 
-需要 macOS 14+。从源码构建需要 Swift 6，送译需要已登录的 Antigravity CLI（`agy`）。
+<p align="center">
+  在 Mac 上对照纸质日漫读日文，点一句看一句中文。<br>
+  连接相机或打开图片，手动选取要翻译的书页，支持字词注音、键盘阅读与本机日语朗读。
+</p>
+
+<p align="center">
+  <a href="https://github.com/LighghtEeloo/picnic/releases/latest"><img src="https://img.shields.io/github/v/release/LighghtEeloo/picnic?color=C94929&label=Release" alt="Release"></a>
+  <a href="https://github.com/LighghtEeloo/picnic/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/LighghtEeloo/picnic/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-informational" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Swift-6-F05138" alt="Swift 6">
+  <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue" alt="License: MIT / Apache-2.0"></a>
+</p>
+
+<p align="center">
+  <img src="Assets/Preview.png" alt="Picnic 阅读界面预览" width="100%">
+</p>
+
+## 安装
+
+需要 macOS 14+（支持 Apple Silicon 与 Intel Mac）。试读与本机朗读无需登录服务；送译书页需要已登录的 Antigravity CLI（`agy`），应用会在 `/opt/homebrew/bin`、`/usr/local/bin` 和 `~/.local/bin` 中查找 `agy`。
+
+### Homebrew（推荐）
+
+```sh
+brew install --cask lighghteeloo/tap/picnic
+```
+
+后续更新：
+
+```sh
+brew upgrade --cask lighghteeloo/tap/picnic
+```
+
+### GitHub Releases
+
+从 [Releases](https://github.com/LighghtEeloo/picnic/releases/latest) 下载 `Picnic-<version>.zip`，解压后将 `Picnic.app` 拖入「应用程序」文件夹即可使用。
+
+### 从源码构建
+
+从源码构建需要 Swift 6：
 
 ```sh
 ./build.sh
 open .build/Picnic.app
 ```
 
-用打包好的 App 测相机，不要直接 `swift run`，相机用途说明在 App 的 Info.plist 中。应用在 `/opt/homebrew/bin`、`/usr/local/bin` 和 `~/.local/bin` 中查找 agy。
+用打包好的 App 测相机，不要直接 `swift run`，相机用途说明在 App 的 `Info.plist` 中。`./build.sh` 会自动使用本机可用的 `Developer ID Application` 证书配合 Hardened Runtime 与 `Picnic.entitlements` 签名；未安装开发者证书或指定 `SIGN_IDENTITY=-` 时退回 ad-hoc 签名。需要 Universal 构建或发布公证包时，可执行 `UNIVERSAL=1 ./build.sh` 或 `NOTARY_PROFILE=<profile> ./scripts/release.sh`。
 
 ## 试读
 
@@ -98,4 +139,10 @@ PICNIC_RENDER=1 swift test --filter exampleWindow # 离屏渲染到 .build/，�
 
 如需验证真实送译，`PICNIC_TEST_SAMPLE=1 swift test --filter liveSample` 会调用 agy 一次，只发送自制样图和指令，可能消耗额度。
 
-[产品设计](DESIGN.md) · [实现说明](IMPLEMENTATION.md) · [验收清单](TODO.md)
+## 许可协议
+
+Picnic 采用 [MIT License](LICENSE-MIT) 或 [Apache License 2.0](LICENSE-APACHE) 双重许可，你可以任选其一使用。
+
+可选的本机语音引擎 VOICEVOX 由官方发行包按需下载，使用须遵守 [VOICEVOX 使用条款](https://voicevox.hiroshiba.jp/term/)。
+
+[产品设计](DESIGN.md) · [实现说明](IMPLEMENTATION.md) · [验收清单](TODO.md) · [安全策略](SECURITY.md)
