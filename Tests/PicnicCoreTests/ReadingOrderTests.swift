@@ -72,16 +72,16 @@ func readRowsNotWholePageBackwards(_ side: Line.Side) {
 }
 
 @MainActor
-@Test func changingOrderKeepsCorrectSentenceRevealed() throws {
+@Test func changingOrderKeepsSelectedSentence() throws {
     let name = UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: name))
     defer { defaults.removePersistentDomain(forName: name) }
     let reader = Reader(defaults: defaults)
-    reader.revealed.toggle(1)
+    reader.lineFocus.toggle(1)
     reader.readingOrder.pages = .leftToRight
     reader.readingOrder.dialogue = .leftToRight
     let notes = Annotation.located(reader.orderedLines)
-    #expect(notes.filter { reader.revealed.contains($0.id) }.map(\.number) == [5])
+    #expect(notes.filter { reader.lineFocus.selectedID == $0.id }.map(\.number) == [5])
     #expect(notes.filter { !$0.left }.map(\.id) == [2, 1, 3])
     #expect(!reader.busy && reader.pending == nil)
     #expect(Reader(defaults: defaults).readingOrder == ReadingOrder(pages: .leftToRight, dialogue: .leftToRight))

@@ -20,20 +20,23 @@ import PicnicCore
 }
 
 @MainActor
-@Test func revealIsLocalToOneLineAndPage() {
-    let reader = Reader()
-    let initial = reader.revealed
-    #expect(!initial.contains(1))
-    initial.toggle(1)
-    #expect(initial.contains(1))
-    #expect(!initial.contains(2))
-    initial.toggle(1)
-    #expect(!initial.contains(1))
-    initial.toggle(2)
+@Test func onlySelectedLineExpandsUntilDeselectedOrPageChanges() throws {
+    let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+    let reader = Reader(defaults: defaults, speechEngine: SimulatedSpeech())
+    let initial = reader.lineFocus
+    #expect(initial.selectedID == nil)
+    reader.toggleLine(1)
+    #expect(initial.selectedID == 1)
+    reader.toggleLine(2)
+    #expect(initial.selectedID == 2)
+    reader.toggleLine(2)
+    #expect(initial.selectedID == nil && initial.anchorID == 2)
+    reader.stepLine(forward: false)
+    #expect(initial.selectedID == 1)
     reader.end()
     #expect(reader.isSettingsPage && reader.visible === Example.image)
-    #expect(!reader.revealed.contains(2))
-    #expect(reader.revealed !== initial)
+    #expect(reader.lineFocus.selectedID == nil && reader.lineFocus.anchorID == nil)
+    #expect(reader.lineFocus !== initial)
 }
 
 @MainActor
@@ -94,12 +97,13 @@ func exampleWindow() async throws {
     reader.togglePageReading()
     reader.stepLine(forward: true)
     reader.stepLine(forward: true)
+    #expect(reader.lineFocus.selectedID == 3)
     await Task.yield()
     host.layoutSubtreeIfNeeded()
     host.cacheDisplay(in: host.bounds, to: rep)
     try #require(rep.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("ReadAloud.png"))
     reader.speech.stop()
-    reader.revealed.toggle(1)
+    reader.toggleLine(1)
     await Task.yield()
     host.layoutSubtreeIfNeeded()
     host.cacheDisplay(in: host.bounds, to: rep)
@@ -115,7 +119,7 @@ func exampleWindow() async throws {
     host.layoutSubtreeIfNeeded()
     host.cacheDisplay(in: host.bounds, to: rep)
     defaults.set(Pronunciation.kana.rawValue, forKey: "pronunciation")
-    #expect(reader.revealed.contains(1))
+    #expect(reader.lineFocus.selectedID == 1)
     #expect(!reader.busy)
 
     for pages in ReadingOrder.Direction.allCases {
@@ -123,7 +127,7 @@ func exampleWindow() async throws {
             reader.readingOrder = ReadingOrder(pages: pages, dialogue: dialogue)
             host.layoutSubtreeIfNeeded()
             host.cacheDisplay(in: host.bounds, to: rep)
-            #expect(reader.revealed.contains(1))
+            #expect(reader.lineFocus.selectedID == 1)
         }
     }
     reader.readingOrder = .init()
@@ -182,7 +186,7 @@ func exampleWindow() async throws {
     host.cacheDisplay(in: host.bounds, to: rep)
     try #require(rep.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("Immersive.png"))
     #expect(reader.handleReadingKey(tab))
-    #expect(reader.revealed.focusedID == 2 && !reader.immersive)
+    #expect(reader.lineFocus.selectedID == 2 && !reader.immersive)
     host.layoutSubtreeIfNeeded()
     host.cacheDisplay(in: host.bounds, to: rep)
     reader.newTranslation()

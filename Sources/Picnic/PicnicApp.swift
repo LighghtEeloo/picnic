@@ -154,7 +154,7 @@ struct Desk: View {
                         VStack {
                             ReadingPage(reader: reader, image: image, lines: reader.orderedLines, title: "上次取景",
                                         silent: reader.silent, showNotes: $showPreviousNotes,
-                                        visibleKinds: $reader.visibleKinds, expanded: reader.revealed)
+                                        visibleKinds: $reader.visibleKinds, lineFocus: reader.lineFocus)
                                 .onChange(of: showPreviousNotes) { _, shown in
                                     if !shown { reader.speech.stop() }
                                 }
@@ -267,9 +267,15 @@ struct Desk: View {
     private var readingHints: some View {
         HStack(spacing: 14) {
             if reader.showNotes && !reader.lines.isEmpty {
-                HStack(spacing: 5) { keyHint("↑ ↓"); Text("选句") }
+                HStack(spacing: 5) { keyHint("↑ ↓"); Text("选句看译文") }
                 HStack(spacing: 5) { keyHint("R"); Text("朗读") }
-                HStack(spacing: 5) { keyHint("↩"); Text("切换中文") }
+                if let id = reader.lineFocus.anchorID,
+                   reader.lines.contains(where: { $0.order == id && reader.visibleKinds.contains($0.kind) }) {
+                    HStack(spacing: 5) {
+                        keyHint("↩")
+                        Text(reader.lineFocus.selectedID == nil ? "重新选中" : "取消选中")
+                    }
+                }
             }
             if !reader.entries.isEmpty {
                 HStack(spacing: 5) { keyHint("← →"); Text("翻页") }
@@ -279,7 +285,7 @@ struct Desk: View {
             }
             .disabled(!reader.canToggleImmersion)
         }
-        .help("点台词框或原句也可以切换中文。按 Tab 或 Esc 退出沉浸阅读。")
+        .help("点台词框或原句查看中文，换句时自动收起上一句。按 Tab 或 Esc 退出沉浸阅读。")
     }
 
     private var primaryButton: some View {

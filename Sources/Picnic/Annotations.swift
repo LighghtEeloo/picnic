@@ -117,7 +117,7 @@ struct ReadingPage: View {
     @AppStorage("pronunciation") private var pronunciation = Pronunciation.kana
     @State private var zoom = 1.0
     @State private var hovered: Int?
-    let expanded: RevealedLines
+    let lineFocus: LineFocus
     @State private var showUnlocated = false
     @State private var filtering = false
 
@@ -128,17 +128,15 @@ struct ReadingPage: View {
     private struct ScrollTarget: Equatable {
         let id: Int
         let number: Int
-        let revealed: Bool
         let immersive: Bool
     }
 
     var body: some View {
         let visible = visibleLines
         let notes = showNotes ? Annotation.located(visible) : []
-        let focus = showNotes ? visible.enumerated().first { $0.element.order == expanded.focusedID } : nil
+        let focus = showNotes ? visible.enumerated().first { $0.element.order == lineFocus.selectedID } : nil
         let destination = focus.map {
-            ScrollTarget(id: $0.element.order, number: $0.offset + 1,
-                         revealed: expanded.contains($0.element.order), immersive: immersive)
+            ScrollTarget(id: $0.element.order, number: $0.offset + 1, immersive: immersive)
         }
         return VStack(spacing: 0) {
             if !immersive {
@@ -321,7 +319,7 @@ struct ReadingPage: View {
         }
     }
 
-    private func active(_ id: Int) -> Bool { hovered == id || expanded.focusedID == id }
+    private func active(_ id: Int) -> Bool { hovered == id || lineFocus.selectedID == id }
 
     private func hover(_ id: Int, _ inside: Bool) {
         if inside { hovered = id }
@@ -332,7 +330,7 @@ struct ReadingPage: View {
         let highlighted = active(item.id)
         let shape = RoundedRectangle(cornerRadius: 5)
         return Button {
-            if expanded === reader.revealed { reader.toggleTranslation(item.id) }
+            if lineFocus === reader.lineFocus { reader.toggleLine(item.id) }
         } label: {
             shape.fill(Color.persimmon.opacity(highlighted ? 0.16 : 0.035))
                 .overlay(shape.stroke(.white.opacity(0.85), lineWidth: highlighted ? 4 : 2.8))
@@ -343,16 +341,17 @@ struct ReadingPage: View {
         .frame(width: max(12, box.width), height: max(12, box.height))
         .onHover { hover(item.id, $0) }
         .accessibilityLabel("第 \(item.number) 句，\(item.line.ja)")
+        .accessibilityAddTraits(lineFocus.selectedID == item.id ? .isSelected : [])
         .anchorPreference(key: Endpoints.self, value: .bounds) { [.text(item.id): $0] }
         .position(x: box.midX, y: box.midY)
     }
 
     private func note(_ line: Line, number: Int, left: Bool = false) -> some View {
         let highlighted = active(line.order)
-        let selected = expanded.focusedID == line.order
+        let selected = lineFocus.selectedID == line.order
         let shape = RoundedRectangle(cornerRadius: 10)
         return Button {
-            if expanded === reader.revealed { reader.toggleTranslation(line.order) }
+            if lineFocus === reader.lineFocus { reader.toggleLine(line.order) }
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 if line.kind != .dialogue || line.unclear {
@@ -363,7 +362,7 @@ struct ReadingPage: View {
                 RubyText(text: line.ja, spans: pronunciation.spans(for: line), size: CGFloat(noteSize))
                     .allowsHitTesting(false)
                     .accessibilityLabel(line.ja)
-                if expanded.contains(line.order) {
+                if selected {
                     Divider().padding(.vertical, 3)
                     Text(line.zh).font(.system(size: CGFloat(noteSize + 1), weight: .semibold))
                         .foregroundStyle(Color.persimmon).lineSpacing(3)
@@ -392,9 +391,9 @@ struct ReadingPage: View {
         .accessibilityValue("第 \(number) 句")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilitySortPriority(-Double(number))
-        .help(expanded.contains(line.order) ? "收起中文" : "查看中文")
+        .help(selected ? "取消选中，收起中文" : "选中并查看中文")
         .overlay(alignment: left ? .leading : .trailing) {
-            if expanded === reader.revealed {
+            if lineFocus === reader.lineFocus {
                 ListenButton(reader: reader, line: line, number: number, highlighted: highlighted)
                     .padding(.horizontal, 3)
             }

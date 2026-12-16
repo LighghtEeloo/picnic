@@ -62,35 +62,39 @@ struct PageTests {
         let enter = try readingKey(kVK_Return)
         reader.visibleKinds = [.thought, .sound]
         #expect(reader.handleReadingKey(down))
-        #expect(reader.revealed.focusedID == 1)
+        #expect(reader.lineFocus.selectedID == 1)
         #expect(reader.handleReadingKey(up))
-        #expect(reader.revealed.focusedID == 1)
+        #expect(reader.lineFocus.selectedID == 1)
         #expect(reader.handleReadingKey(down))
-        #expect(reader.revealed.focusedID == 4) // Unlocated, after two hidden lines.
+        #expect(reader.lineFocus.selectedID == 4) // Unlocated, after two hidden lines.
         #expect(reader.handleReadingKey(enter))
-        #expect(reader.revealed.contains(4))
+        #expect(reader.lineFocus.selectedID == nil && reader.lineFocus.anchorID == 4)
         #expect(reader.handleReadingKey(try readingKey(kVK_Return, repeating: true)))
-        #expect(reader.revealed.contains(4))
+        #expect(reader.lineFocus.selectedID == nil)
+        #expect(reader.handleReadingKey(enter))
+        #expect(reader.lineFocus.selectedID == 4)
 
         reader.visibleKinds = [.dialogue, .narration]
         #expect(reader.handleReadingKey(enter))
-        #expect(reader.revealed.contains(4)) // Hidden selection is never acted on.
+        #expect(reader.lineFocus.selectedID == 4) // Hidden selection is never acted on.
         #expect(reader.handleReadingKey(up))
-        #expect(reader.revealed.focusedID == 3)
+        #expect(reader.lineFocus.selectedID == 3)
         reader.readingOrder.pages = .leftToRight
-        #expect(reader.revealed.focusedID == 3)
+        #expect(reader.lineFocus.selectedID == 3)
         #expect(reader.handleReadingKey(down))
-        #expect(reader.revealed.focusedID == 2)
+        #expect(reader.lineFocus.selectedID == 2)
         #expect(reader.handleReadingKey(down))
-        #expect(reader.revealed.focusedID == 2) // Last visible line; no wrap.
+        #expect(reader.lineFocus.selectedID == 2) // Last visible line; no wrap.
         #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_KeypadEnter)))
-        #expect(reader.revealed.contains(2))
+        #expect(reader.lineFocus.selectedID == nil)
         #expect(reader.handleReadingKey(enter))
-        #expect(!reader.revealed.contains(2) && reader.revealed.contains(4))
+        reader.visibleKinds = Set(Line.Kind.allCases)
+        #expect(reader.lineFocus.selectedID == 2)
         reader.visibleKinds = []
         #expect(reader.handleReadingKey(up))
         #expect(reader.handleReadingKey(enter))
-        #expect(!reader.revealed.contains(2) && !reader.revealed.contains(3))
+        reader.toggleLine(3)
+        #expect(reader.lineFocus.selectedID == 2)
         #expect(!reader.busy && !reader.canPerformPrimary)
     }
 
@@ -116,22 +120,21 @@ struct PageTests {
                 try await Task.sleep(for: .milliseconds(10))
             }
             try #require(reader.selectedEntry?.id == entry.id)
-            #expect(!reader.canPerformPrimary && reader.revealed.focusedID == nil)
+            #expect(!reader.canPerformPrimary && reader.lineFocus.selectedID == nil)
         }
         try await turn(left, to: later)
         #expect(!reader.handleReadingKey(right))
         #expect(reader.handleReadingKey(try readingKey(kVK_UpArrow)))
-        #expect(reader.revealed.focusedID == 4)
-        #expect(reader.handleReadingKey(try readingKey(kVK_Return)))
+        #expect(reader.lineFocus.selectedID == 4)
         #expect(reader.handleReadingKey(tab))
         #expect(reader.handleReadingKey(try readingKey(kVK_Tab, repeating: true)))
-        #expect(reader.immersive && reader.revealed.contains(4))
+        #expect(reader.immersive && reader.lineFocus.selectedID == 4)
         reader.readingOrder.pages = .leftToRight
         try await turn(left, to: earlier)
         #expect(!reader.handleReadingKey(left))
-        #expect(reader.immersive && reader.silent && !reader.revealed.contains(4))
+        #expect(reader.immersive && reader.silent && reader.lineFocus.anchorID == nil)
         try await turn(right, to: later)
-        #expect(reader.immersive && !reader.revealed.contains(4))
+        #expect(reader.immersive && reader.lineFocus.anchorID == nil)
         let escape = try readingKey(kVK_Escape)
         #expect(reader.handleReadingKey(escape))
         #expect(!reader.immersive && !reader.handleReadingKey(escape))
@@ -150,33 +153,33 @@ struct PageTests {
         reader.sheet = .settings
         #expect(!reader.handleReadingKey(try readingKey(kVK_Tab)))
         #expect(!reader.handleReadingKey(try readingKey(kVK_DownArrow)))
-        #expect(!reader.immersive && reader.revealed.focusedID == nil)
+        #expect(!reader.immersive && reader.lineFocus.selectedID == nil)
         reader.sheet = nil
-        reader.revealed.toggle(2)
+        reader.toggleLine(2)
         #expect(reader.handleReadingKey(try readingKey(kVK_DownArrow)))
-        #expect(reader.revealed.focusedID == 3 && reader.revealed.contains(2))
+        #expect(reader.lineFocus.selectedID == 3)
         reader.showNotes = false
         #expect(!reader.handleReadingKey(try readingKey(kVK_Return)))
-        #expect(!reader.revealed.contains(3))
+        #expect(reader.lineFocus.selectedID == 3)
     }
 
-    @Test func kindsFilterCardsAndUnlocatedWithoutMovingReveals() throws {
+    @Test func kindsFilterCardsAndUnlocatedWithoutMovingFocus() throws {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let reader = Reader(defaults: defaults)
         #expect(reader.visibleKinds == Set(Line.Kind.allCases))
         reader.visibleKinds = [.dialogue, .sound]
-        reader.revealed.toggle(2)
+        reader.lineFocus.toggle(2)
         let page = ReadingPage(reader: reader, image: Example.image, lines: lines, title: "筛选", silent: false,
                                showNotes: .constant(true), visibleKinds: .constant(reader.visibleKinds),
-                               expanded: reader.revealed)
+                               lineFocus: reader.lineFocus)
         #expect(page.visibleLines.map(\.order) == [2, 4])
         let notes = Annotation.located(page.visibleLines)
         #expect(notes.map(\.number) == [1] && notes.map(\.id) == [2])
         #expect(page.visibleLines.filter { $0.box == nil }.map(\.kind) == [.sound])
         #expect(Reader(defaults: defaults).visibleKinds == [.dialogue, .sound])
         reader.visibleKinds = Set(Line.Kind.allCases)
-        #expect(reader.revealed.contains(2) && !reader.busy)
+        #expect(reader.lineFocus.selectedID == 2 && !reader.busy)
     }
 
     @Test func secondSpaceSendsOnlyTheFrozenCropAndOpensOffline() async throws {
@@ -244,9 +247,9 @@ struct PageTests {
         #expect(speech.current != nil)
         reader.sheet = nil
         #expect(speech.current == nil)
-        reader.revealed.toggle(1)
+        reader.lineFocus.toggle(1)
         await reader.openPage(entry)
-        #expect(!reader.canPerformPrimary && !reader.canTranslate && !reader.revealed.contains(1))
+        #expect(!reader.canPerformPrimary && !reader.canTranslate && reader.lineFocus.selectedID == nil)
         reader.primaryAction(from: try space())
         #expect(!reader.busy && reader.pending == nil)
         reader.togglePageReading()

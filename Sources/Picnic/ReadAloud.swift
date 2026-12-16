@@ -186,14 +186,14 @@ extension Reader {
     func listen(to id: Int, slow: Bool = false) {
         guard readingSpeechVisible,
               let line = lines.first(where: { $0.order == id && visibleKinds.contains($0.kind) }) else { return }
-        revealed.select(id)
+        lineFocus.select(id)
         speech.play(speechSettings.request(for: line, slow: slow), target: .single(id))
     }
 
-    func toggleTranslation(_ id: Int) {
-        let changed = revealed.focusedID != id
-        revealed.toggle(id)
-        if changed { didSelect(id) }
+    func toggleLine(_ id: Int) {
+        guard lines.contains(where: { $0.order == id && visibleKinds.contains($0.kind) }) else { return }
+        lineFocus.toggle(id)
+        if lineFocus.selectedID == id, speech.target?.lineID != id { didSelect(id) }
     }
 
     private func didSelect(_ id: Int) {
@@ -203,11 +203,11 @@ extension Reader {
 
     func stepLine(forward: Bool) {
         let kinds = speech.continuous ? pageKinds : visibleKinds
-        guard let next = revealed.neighbor(in: orderedLines, kinds: kinds, forward: forward) else { return }
+        guard let next = lineFocus.neighbor(in: orderedLines, kinds: kinds, forward: forward) else { return }
         if speech.continuous {
             playPageLine(next, paused: speech.paused)
         } else {
-            revealed.select(next.order)
+            lineFocus.select(next.order)
             didSelect(next.order)
         }
     }
@@ -220,7 +220,7 @@ extension Reader {
         guard canReadPage else { return }
         let ordered = orderedLines
         let kinds = pageKinds
-        let start = fromStart ? nil : revealed.focusedID
+        let start = fromStart ? nil : lineFocus.selectedID
         let index = ordered.firstIndex { $0.order == start } ?? 0
         guard let first = ordered[index...].first(where: { kinds.contains($0.kind) })
                 ?? ordered.first(where: { kinds.contains($0.kind) }) else { return }
@@ -228,7 +228,7 @@ extension Reader {
     }
 
     private func playPageLine(_ line: Line, paused: Bool = false, repeated: Bool = false) {
-        revealed.select(line.order)
+        lineFocus.select(line.order)
         speech.play(speechSettings.request(for: line), target: .page(line.order), paused: paused) { [weak self] in
             guard let self else { return }
             guard (!repeated && self.speechSettings.repeatLines) || self.nextSpokenLine != nil else {
@@ -247,7 +247,7 @@ extension Reader {
     }
 
     private var nextSpokenLine: Line? {
-        revealed.neighbor(in: orderedLines, kinds: pageKinds, forward: true)
+        lineFocus.neighbor(in: orderedLines, kinds: pageKinds, forward: true)
     }
 
     private func advanceSpeech() {

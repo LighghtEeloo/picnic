@@ -16,7 +16,7 @@ extension Reader {
             guard readingPageVisible, !previous, showNotes, !lines.isEmpty else { return false }
             stepLine(forward: key == kVK_DownArrow)
         case kVK_ANSI_R:
-            guard readingPageVisible, !previous, showNotes, let id = revealed.focusedID else { return false }
+            guard readingPageVisible, !previous, showNotes, let id = lineFocus.selectedID else { return false }
             if !event.isARepeat { listen(to: id, slow: shift) }
         case kVK_ANSI_P:
             guard readingPageVisible, !previous, canReadPage else { return false }
@@ -25,10 +25,8 @@ extension Reader {
             guard speech.target != nil else { return false }
             if !event.isARepeat { speech.stop() }
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            guard readingPageVisible, !previous, showNotes, let id = revealed.focusedID else { return false }
-            if !event.isARepeat, lines.contains(where: { $0.order == id && visibleKinds.contains($0.kind) }) {
-                revealed.toggle(id)
-            }
+            guard readingPageVisible, !previous, showNotes, let id = lineFocus.anchorID else { return false }
+            if !event.isARepeat { toggleLine(id) }
         case kVK_LeftArrow, kVK_RightArrow:
             guard let entry = adjacentPage(older: key == kVK_LeftArrow) else { return false }
             if !event.isARepeat { Task { await openPage(entry) } }

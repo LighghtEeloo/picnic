@@ -88,7 +88,7 @@ struct SpeechTests {
         }
     }
 
-    @Test func repeatAndSlowReadKeepTranslationsHidden() async throws {
+    @Test func repeatAndSlowReadFollowSingleFocus() async throws {
         try await withReader { reader, defaults in
             let r = try readingKey(kVK_ANSI_R)
             #expect(!reader.handleReadingKey(r))
@@ -107,9 +107,11 @@ struct SpeechTests {
             #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_R, repeating: true)))
             #expect(!reader.handleReadingKey(try readingKey(kVK_ANSI_P, modifiers: .command)))
             #expect(engine.requests.count == 3)
-            #expect(!reader.revealed.contains(3))
+            #expect(reader.lineFocus.selectedID == 3)
             #expect(reader.handleReadingKey(try readingKey(kVK_Return)))
-            #expect(reader.revealed.contains(3) && engine.requests.count == 3)
+            #expect(reader.lineFocus.selectedID == nil && !reader.handleReadingKey(r))
+            #expect(reader.handleReadingKey(try readingKey(kVK_Return)))
+            #expect(reader.lineFocus.selectedID == 3 && engine.requests.count == 3)
             reader.speechSettings.preferKana = false
             #expect(reader.handleReadingKey(r))
             #expect(engine.requests.last?.text == Example.lines[2].ja)
@@ -137,7 +139,7 @@ struct SpeechTests {
             #expect(!engine.paused && engine.requests.count == 2)
             #expect(reader.handleReadingKey(play))
             reader.visibleKinds = [.narration]
-            #expect(reader.speech.paused && reader.revealed.focusedID == 6)
+            #expect(reader.speech.paused && reader.lineFocus.selectedID == 6)
             #expect(engine.current == nil && engine.requests.count == 2)
             #expect(reader.handleReadingKey(play))
             #expect(reader.speech.target == .page(6) && engine.requests.count == 3)
@@ -152,7 +154,7 @@ struct SpeechTests {
             reader.visibleKinds = []
             #expect(engine.current == nil && reader.speech.target == nil && !reader.canReadPage)
             #expect(!reader.handleReadingKey(play))
-            #expect(reader.lines.allSatisfy { !reader.revealed.contains($0.order) })
+            #expect(reader.lineFocus.selectedID == 3) // Retain the last position while hidden.
         }
     }
 

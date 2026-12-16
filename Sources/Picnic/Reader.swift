@@ -4,23 +4,26 @@ import Observation
 import PicnicCore
 
 @MainActor @Observable
-final class RevealedLines {
-    private var ids = Set<Int>()
-    private(set) var focusedID: Int?
+final class LineFocus {
+    // Deselecting collapses the translation without losing the reading position.
+    private(set) var anchorID: Int?
+    private var selected = false
+    var selectedID: Int? { selected ? anchorID : nil }
 
-    func contains(_ id: Int) -> Bool { ids.contains(id) }
-
-    func select(_ id: Int) { focusedID = id }
+    func select(_ id: Int) {
+        anchorID = id
+        selected = true
+    }
 
     func toggle(_ id: Int) {
-        focusedID = id
-        if !ids.insert(id).inserted { ids.remove(id) }
+        if selectedID == id { selected = false }
+        else { select(id) }
     }
 
     // Keep a filtered-out sentence as a position, not an actionable selection.
     func neighbor(in ordered: [Line], kinds: Set<Line.Kind>, forward: Bool) -> Line? {
         let step = forward ? 1 : -1
-        var index = ordered.firstIndex { $0.order == focusedID } ?? (forward ? -1 : ordered.count)
+        var index = ordered.firstIndex { $0.order == anchorID } ?? (forward ? -1 : ordered.count)
         index += step
         while ordered.indices.contains(index) {
             let line = ordered[index]
@@ -73,7 +76,7 @@ final class Reader {
     private(set) var lines: [Line] = Example.lines
     private(set) var silent = false
     private(set) var failure: String?
-    private(set) var revealed = RevealedLines()
+    private(set) var lineFocus = LineFocus()
     private(set) var busy = false
     private(set) var previous = false
     private(set) var timings = ""
@@ -358,7 +361,7 @@ final class Reader {
                     self.lines = []
                     self.previous = false
                     self.silent = true
-                    self.revealed = RevealedLines()
+                    self.lineFocus = LineFocus()
                 }
                 self.timings += "完成 " + Self.elapsed(start)
                 // Persist only a complete reply, using the exact uploaded PNG, never the live frame.
@@ -391,7 +394,7 @@ final class Reader {
         guard id == ticket else { return }
         if line.order == 1 {
             lastImage = shot
-            revealed = RevealedLines()
+            lineFocus = LineFocus()
             previous = false
             lines = []
             silent = false
@@ -500,7 +503,7 @@ final class Reader {
         shot = nil
         lastImage = nil
         lines = []
-        revealed = RevealedLines()
+        lineFocus = LineFocus()
         silent = false
         previous = false
         failure = nil
