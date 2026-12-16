@@ -181,7 +181,8 @@ struct SpeechSettingsView: View {
             }.monospacedDigit()
             Divider()
             Toggle("优先使用台词注音", isOn: $reader.speechSettings.preferKana)
-            Toggle("选中台词时自动朗读", isOn: $reader.speechSettings.autoRead)
+            Toggle("聚焦后自动朗读", isOn: $reader.speechSettings.autoRead)
+                .help("用鼠标或键盘选中台词时，自动朗读这一句日文。")
             Toggle("连续朗读时包含音效", isOn: $reader.speechSettings.includeSounds)
             Toggle("连续朗读时每句读两遍", isOn: $reader.speechSettings.repeatLines)
             HStack {

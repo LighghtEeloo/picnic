@@ -88,6 +88,28 @@ struct SpeechTests {
         }
     }
 
+    @Test func autoReadOnlySpeaksNewManualFocusOnce() async throws {
+        try await withReader { reader, defaults in
+            reader.toggleLine(1)
+            #expect(!reader.speechSettings.autoRead && engine.requests.isEmpty)
+            reader.speechSettings.autoRead = true
+            #expect(Reader(defaults: defaults, speechEngine: engine).speechSettings.autoRead)
+            reader.toggleLine(2)
+            #expect(reader.speech.target == .single(2) && engine.requests.count == 1)
+            engine.finish()
+            let enter = try readingKey(kVK_Return)
+            #expect(reader.handleReadingKey(enter))
+            #expect(reader.lineFocus.selectedID == nil && engine.current == nil)
+            #expect(reader.handleReadingKey(enter))
+            #expect(reader.speech.target == .single(2) && engine.requests.count == 2)
+            #expect(reader.handleReadingKey(try readingKey(kVK_DownArrow)))
+            #expect(reader.speech.target == .single(3) && engine.requests.count == 3)
+            reader.speechSettings.autoRead = false
+            reader.toggleLine(4)
+            #expect(engine.current == nil && engine.requests.count == 3)
+        }
+    }
+
     @Test func repeatAndSlowReadFollowSingleFocus() async throws {
         try await withReader { reader, defaults in
             let r = try readingKey(kVK_ANSI_R)
