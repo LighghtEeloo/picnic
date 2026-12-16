@@ -14,6 +14,7 @@ final class VoicevoxServer {
     let package: VoicevoxPackage
     private let session: URLSession
     private var process: Process?
+    private(set) var stopping: Task<Bool, Never>?
     private var output: FileHandle?
     private var startup = ""
     private var port: Int?
@@ -70,16 +71,33 @@ final class VoicevoxServer {
         catch { shutdown(); throw VoicevoxFailure.launch }
     }
 
-    @discardableResult func shutdown() -> Process? {
+    func shutdown() {
         let child = process
         process = nil
         port = nil
         catalog = []
         startup = ""
-        if let child, child.isRunning { child.terminate() }
         output?.readabilityHandler = nil
         output = nil
-        return child
+        guard let child, child.isRunning else { return }
+
+        // Closing a window and quitting can arrive back to back. Keep the same
+        // exit wait available to quit, uninstall and a rapid switch back to VOICEVOX.
+        child.terminate()
+        let exit = Task.detached {
+            for tick in 0..<80 {
+                guard child.isRunning else { return true }
+                // Allow three seconds for a clean shutdown, then target only our child.
+                if tick == 60 { kill(child.processIdentifier, SIGKILL) }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return !child.isRunning
+        }
+        stopping = exit
+        Task { [weak self] in
+            _ = await exit.value
+            if self?.stopping == exit { self?.stopping = nil }
+        }
     }
 
     private func send(_ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
@@ -140,6 +158,7 @@ final class VoicevoxServer {
     }
 
     func voices() async throws -> [SpeechVoice] {
+        if let stopping, !(await stopping.value) { throw VoicevoxFailure.launch }
         try Task.checkCancellation()
         if process?.isRunning != true { try launch() }
         guard let child = process else { throw VoicevoxFailure.launch }

@@ -62,15 +62,12 @@ final class VoicevoxEngine: NSObject, SpeechEngine, AVAudioPlayerDelegate {
 
     func remove() {
         guard installer == nil else { return }
-        let child = shutdown()
+        shutdown()
         progress = .removing
         installError = nil
-        installer = Task { [weak self, package] in
+        installer = Task { [weak self, package, stopping = server.stopping] in
             do {
-                for _ in 0..<100 where child?.isRunning == true {
-                    try await Task.sleep(for: .milliseconds(100))
-                }
-                guard child?.isRunning != true else { throw VoicevoxFailure.remove }
+                if let stopping, !(await stopping.value) { throw VoicevoxFailure.remove }
                 try await Task.detached { try package.remove() }.value
             } catch {
                 self?.installError = error as? VoicevoxFailure ?? .remove
@@ -141,13 +138,13 @@ final class VoicevoxEngine: NSObject, SpeechEngine, AVAudioPlayerDelegate {
         preparing = loading != nil
     }
 
-    @discardableResult func shutdown() -> Process? {
+    func shutdown() {
         loading?.cancel()
         loading = nil
         stop()
         voices = []
         failure = nil
-        return server.shutdown()
+        server.shutdown()
     }
 
     private func finish(_ result: SpeechResult) {

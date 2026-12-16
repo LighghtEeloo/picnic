@@ -68,6 +68,8 @@ struct VoicevoxTests {
         #!/bin/sh
         test "$HOME" -ef "$PWD/home" || exit 1
         test "$1 $2 $3 $4" = "--host 127.0.0.1 --port 0" || exit 1
+        if test -e ignore-term; then trap '' TERM; fi
+        echo $$ > "$HOME/pid"
         echo 'INFO: Uvicorn running on http://127.0.0.1:49031 (Press CTRL+C to quit)' >&2
         exec /bin/sleep 15
         """.write(to: run, atomically: true, encoding: .utf8)
@@ -119,6 +121,55 @@ struct VoicevoxTests {
         }
     }
 
+    private func testServer() -> VoicevoxServer {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [VoicevoxHTTP.self]
+        return VoicevoxServer(package: package, configuration: config)
+    }
+
+    @Test func reuseWhileReadingAndWaitForOurChildOnQuit() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? fm.removeItem(at: temp)
+        }
+        try await install([fixture()])
+        let server = testServer()
+        let engine = VoicevoxEngine(server: server)
+        let reader = Reader(defaults: defaults, camera: SimulatedCamera(), speechEngine: SimulatedSpeech(), voicevox: engine)
+        defer { engine.shutdown() }
+        let pidFile = package.runtime.appending(path: "home/pid")
+        func currentChild() async throws -> pid_t {
+            _ = try await server.voices()
+            let text = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            return try #require(pid_t(text))
+        }
+
+        reader.speechSettings.source = .voicevox
+        #expect(!fm.fileExists(atPath: pidFile.path))
+        let first = try await currentChild()
+        reader.speech.stop()
+        #expect(try await currentChild() == first)
+        reader.speechSettings.source = nil
+        let stopped = try #require(server.stopping)
+        #expect(await stopped.value)
+        #expect(kill(first, 0) != 0)
+
+        // A child ignoring graceful termination must not survive a window close
+        // immediately followed by Quit.
+        try Data().write(to: package.runtime.appending(path: "ignore-term"))
+        reader.speechSettings.source = .voicevox
+        let second = try await currentChild()
+        #expect(kill(second, 0) == 0)
+        reader.end()
+        reader.end()
+        let pending = try #require(server.stopping)
+        #expect(await pending.value)
+        #expect(kill(second, 0) != 0)
+        #expect(package.installed)
+    }
+
     @Test func installLocalFixtureQueryAndRemoveOnlyOwnedFiles() async throws {
         defer { try? fm.removeItem(at: temp) }
         let data = try fixture()
@@ -128,9 +179,7 @@ struct VoicevoxTests {
         #expect(!fm.fileExists(atPath: package.root.appending(path: ".install").path))
         let other = package.root.appending(path: "unrelated")
         try Data([1]).write(to: other)
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [VoicevoxHTTP.self]
-        let server = VoicevoxServer(package: package, configuration: config)
+        let server = testServer()
         defer { server.shutdown() }
         let voices = try await server.voices()
         #expect(voices == [SpeechVoice(id: "3", name: "声 · 通常"), SpeechVoice(id: "7", name: "声 · 小声")])

@@ -4,9 +4,31 @@ import SwiftUI
 import PicnicCore
 import UniformTypeIdentifiers
 
+@MainActor
+final class PicnicDelegate: NSObject, NSApplicationDelegate {
+    let reader = Reader()
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let vox = reader.speech.voicevox
+        vox.cancelInstall()
+        reader.end()
+        guard let pending = vox.server.stopping else { return .terminateNow }
+        // AppKit waits in its modal run loop, which can suspend main-actor tasks.
+        Task.detached {
+            _ = await pending.value
+            RunLoop.main.perform(inModes: [.modalPanel]) {
+                MainActor.assumeIsolated { sender.reply(toApplicationShouldTerminate: true) }
+            }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
+        return .terminateLater
+    }
+}
+
 @main
 struct PicnicApp: App {
-    @State private var reader = Reader()
+    @NSApplicationDelegateAdaptor(PicnicDelegate.self) private var delegate
+    private var reader: Reader { delegate.reader }
 
     var body: some Scene {
         Window("Picnic", id: "reader") {
@@ -26,10 +48,6 @@ struct PicnicApp: App {
                         }
                     }
                 .onDisappear { reader.end() }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    reader.speech.voicevox.cancelInstall()
-                    reader.end()
-                }
         }
         .defaultSize(width: 1220, height: 780)
         .windowStyle(.hiddenTitleBar)
