@@ -120,6 +120,7 @@ struct SpeechSettingsView: View {
         let voices = player.usingVoicevox ? vox.voices : systemVoices
         let sample = player.target == .sample
         let options = reader.speechSettings
+        let gapText = String(format: "%.2f 秒", options.gap.seconds)
         return VStack(alignment: .leading, spacing: 13) {
             HStack {
                 Label("朗读设置", systemImage: "waveform").font(.headline)
@@ -171,9 +172,11 @@ struct SpeechSettingsView: View {
                 }
                 GridRow {
                     Text("句间停顿")
-                    Slider(value: $reader.speechSettings.gap, in: 0...3, step: 0.5)
+                    Slider(value: $reader.speechSettings.gap.tick, in: SentenceGap.ticks, step: 1)
                         .accessibilityLabel("句间停顿")
-                    Text(String(format: "%.1f 秒", options.gap))
+                        .accessibilityValue(gapText)
+                        .help("0–1 秒每格 0.05 秒，1–2 秒每格 0.1 秒")
+                    Text(gapText)
                 }
             }.monospacedDigit()
             Divider()

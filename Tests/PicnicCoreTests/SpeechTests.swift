@@ -49,8 +49,43 @@ struct SpeechTests {
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let reader = Reader(defaults: defaults, speechEngine: engine)
-        reader.speechSettings.gap = 0
+        reader.speechSettings.gap = SentenceGap(seconds: 0)
         try await run(reader, defaults)
+    }
+
+    @Test func shortGapsGetTwiceTheSliderTravel() throws {
+        var gap = SpeechSettings().gap
+        #expect(gap.seconds == 1 && gap.tick == 20)
+        for tick in 0...30 {
+            gap.tick = Double(tick)
+            let milliseconds = tick <= 20 ? tick * 50 : 1000 + (tick - 20) * 100
+            #expect(abs(gap.seconds * 1000 - Double(milliseconds)) < 0.001)
+            #expect(gap.tick == Double(tick))
+            let data = try JSONEncoder().encode(gap)
+            #expect(try JSONDecoder().decode(Double.self, from: data) == gap.seconds)
+            #expect(try JSONDecoder().decode(SentenceGap.self, from: data) == gap)
+        }
+        gap.tick = -1
+        #expect(gap.seconds == 0)
+        gap.tick = 31
+        #expect(gap.seconds == 2)
+    }
+
+    @Test func boundSavedGapsWithoutResettingSpeechPreferences() async throws {
+        try await withReader { reader, defaults in
+            for (value, expected) in [(-1.0, 0.0), (0.35, 0.35), (1.5, 1.5), (2.5, 2.0), (3.0, 2.0)] {
+                let json = """
+                {"voiceID":"ja","rate":1.2,"gap":\(value),"preferKana":true,"autoRead":false,"includeSounds":true,"repeatLines":false}
+                """
+                defaults.set(Data(json.utf8), forKey: "speechSettings")
+                let restored = Reader(defaults: defaults, speechEngine: engine).speechSettings
+                #expect(restored.gap.seconds == expected)
+                #expect(restored.voiceID == "ja" && restored.rate == 1.2 && restored.includeSounds)
+            }
+            reader.speechSettings.gap.tick = 7
+            let reopened = Reader(defaults: defaults, speechEngine: engine)
+            #expect(reopened.speechSettings.gap.seconds == 0.35)
+        }
     }
 
     @Test func repeatAndSlowReadKeepTranslationsHidden() async throws {
@@ -165,7 +200,7 @@ struct SpeechTests {
 
     @Test func pauseAndCancelBetweenUtterances() async throws {
         try await withReader { reader, _ in
-            reader.speechSettings.gap = 0.03
+            reader.speechSettings.gap = SentenceGap(seconds: 0.03)
             reader.togglePageReading()
             engine.finish()
             reader.togglePageReading()

@@ -79,6 +79,7 @@
 `Reader` 与键盘选句共用按原始编号查找相邻句的逻辑。连读时，允许的类型取当前筛选与音效偏好的交集。
 每次只交给引擎一句，停顿结束后重新按当前顺序查找。筛掉正在读的句子会中断它并跳到下一句，暂停时只移动选中位置。
 `SpeechPlayer` 管理单句、停顿和暂停，用请求标识丢弃切页或切句后迟到的回调。
+`SentenceGap` 在滑块刻度与秒数之间转换。偏好中的 `gap` 和播放计时都用秒，读取时将超出范围的值限制在 0–2 秒，不重置其他朗读偏好。
 
 `SpeechEngine` 只负责提供音色和播放一条日语请求，支持暂停、继续、停止与完成回调。
 `SystemSpeechEngine` 使用 macOS 的 `AVSpeechSynthesizer`。`VoicevoxEngine` 负责本机合成，使用 `AVAudioPlayer` 播放内存中的 WAV。

@@ -2,6 +2,28 @@ import Foundation
 import Observation
 import PicnicCore
 
+/// Persist the pause in seconds, not the position of the slider. The first
+/// second gets 20 steps of 50 ms; the second gets 10 steps of 100 ms.
+struct SentenceGap: Equatable, Codable {
+    static let ticks = 0.0...30.0
+    let seconds: Double
+
+    init(seconds: Double) {
+        self.seconds = min(2, max(0, seconds))
+    }
+
+    var tick: Double {
+        get { (seconds <= 1 ? seconds * 20 : 20 + (seconds - 1) * 10).rounded() }
+        set {
+            let tick = newValue.rounded()
+            self = Self(seconds: tick <= 20 ? tick / 20 : 1 + (tick - 20) / 10)
+        }
+    }
+
+    init(from decoder: Decoder) throws { self.init(seconds: try Double(from: decoder)) }
+    func encode(to encoder: Encoder) throws { try seconds.encode(to: encoder) }
+}
+
 struct SpeechSettings: Equatable, Codable {
     enum Source: String, Codable { case system, voicevox }
     // Optional so existing settings continue to decode as system speech.
@@ -9,7 +31,7 @@ struct SpeechSettings: Equatable, Codable {
     var voicevoxID: String?
     var voiceID = ""
     var rate = 1.0
-    var gap = 1.0
+    var gap = SentenceGap(seconds: 1)
     var preferKana = true
     var autoRead = false
     var includeSounds = false
@@ -213,7 +235,7 @@ extension Reader {
                 self.speech.stop()
                 return
             }
-            self.speech.afterGap(self.speechSettings.gap) { [weak self] in
+            self.speech.afterGap(self.speechSettings.gap.seconds) { [weak self] in
                 guard let self else { return }
                 if !repeated && self.speechSettings.repeatLines && self.pageKinds.contains(line.kind) {
                     self.playPageLine(line, repeated: true)
