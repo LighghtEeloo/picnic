@@ -63,9 +63,11 @@ struct PicnicApp: App {
                     .disabled(!reader.canUsePageReadingShortcut)
                 Button("朗读设置…") { reader.sheet = .speech }
                     .disabled(!reader.canSwitch)
-                Button(reader.primaryTitle) { reader.primaryAction(from: NSApp.currentEvent) }
-                    .keyboardShortcut(.space, modifiers: [])
-                    .disabled(!reader.canPerformPrimary)
+                Button(reader.nextPage?.title ?? "继续翻译下一页") { reader.nextPageCommand(from: NSApp.currentEvent) }
+                    .keyboardShortcut("n", modifiers: [])
+                    .disabled(!reader.canSwitch || reader.nextPage == nil)
+                Button(reader.translationTitle) { reader.performTranslation() }
+                    .disabled(!reader.canPerformTranslation)
                 Button("停止送译") { reader.stop() }
                     .keyboardShortcut(".", modifiers: .command).disabled(!reader.busy)
                 Button(reader.showNotes ? "隐藏标注" : "显示标注") { reader.showNotes.toggle() }
@@ -107,7 +109,6 @@ struct ActionStyle: ButtonStyle {
 
 struct Desk: View {
     @Bindable var reader: Reader
-    @State private var importing = false
     @State private var showPreviousNotes = true
 
     var body: some View {
@@ -138,7 +139,7 @@ struct Desk: View {
         .foregroundStyle(Color.ink)
         .background(Color.paper.ignoresSafeArea())
         .buttonStyle(ActionStyle())
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.jpeg, .png, .heic, .tiff]) { result in
+        .fileImporter(isPresented: $reader.importing, allowedContentTypes: [.jpeg, .png, .heic, .tiff]) { result in
             if let url = try? result.get() { Task { await reader.openPhoto(url) } }
         }
         .sheet(item: $reader.sheet) { sheet in
@@ -188,7 +189,7 @@ struct Desk: View {
             }.disabled(!reader.canSwitch).help("翻译设置  ⌘,")
             OrderControl(order: $reader.readingOrder)
             Spacer()
-            Button { importing = true } label: { Label("打开图片", systemImage: "photo") }
+            Button { reader.importing = true } label: { Label("打开图片", systemImage: "photo") }
                 .keyboardShortcut("o").disabled(!reader.canSwitch)
             CameraControl(reader: reader)
             if !reader.isSettingsPage {
@@ -204,7 +205,7 @@ struct Desk: View {
     private var footer: some View {
         HStack(spacing: 12) {
             if reader.pending != nil {
-                Label("尚未发送 · 再按空格确认。取景和设置不变时，后续按空格直接送译", systemImage: "lock")
+                Label("尚未发送 · 取景和设置不变时，后续翻译无需再次确认", systemImage: "lock")
             } else if reader.openingPage {
                 ProgressView().controlSize(.small)
                 Text("正在打开书页…")
@@ -231,6 +232,12 @@ struct Desk: View {
                 Label(reader.device != nil ? "相机已开启 · 仅本机预览" : "相机已关闭 · 仅本机预览", systemImage: "lock")
             }
             Spacer()
+            if let action = reader.spaceAction {
+                HStack(spacing: 5) {
+                    keyHint("空格")
+                    Text(action.rawValue)
+                }.fixedSize()
+            }
             if reader.previous && reader.lastImage != nil && reader.canSwitch {
                 Button { showPreviousNotes = true; reader.sheet = .previous } label: {
                     Label("上次取景", systemImage: "clock.arrow.circlepath")
@@ -243,9 +250,12 @@ struct Desk: View {
                         keyHint("Esc")
                     }
                 }.keyboardShortcut(.cancelAction)
-                primaryButton
+                translationButton
             } else if reader.isSettingsPage || reader.savedRegion != nil {
-                readingHints
+                ViewThatFits(in: .horizontal) {
+                    readingHints(compact: false)
+                    readingHints(compact: true)
+                }
             } else if reader.busy {
                 Button { reader.stop() } label: {
                     HStack {
@@ -254,25 +264,22 @@ struct Desk: View {
                     }
                 }
             } else if reader.visible != nil {
-                if reader.nextPage == .reframe {
-                    Button("重译本页") { reader.translate() }
-                } else if reader.shot != nil && reader.frame != nil {
+                if reader.nextPage != .reframe && reader.shot != nil && reader.frame != nil {
                     Button("重新取景") { reader.reframe() }
                 }
-                primaryButton
+                translationButton
             }
-            // Only a fresh camera translation uses Space to return to framing.
-            if let next = reader.nextPage, next != .reframe {
-                Button(next.title) {
-                    if next == .resumeCamera { reader.newTranslation() }
-                    else {
-                        reader.speech.stop()
-                        importing = true
+            if let next = reader.nextPage {
+                Button { reader.nextPageCommand() } label: {
+                    HStack(spacing: 10) {
+                        Text(next.title)
+                        keyHint("N")
                     }
                 }
                 .buttonStyle(ActionStyle(primary: true))
+                .fixedSize()
                 .disabled(!reader.canSwitch)
-                .help(next == .resumeCamera ? "回到相机取景，不发送图片" : "选择下一张图片，不发送当前页")
+                .help(next == .chooseImage ? "选择下一张图片，不发送当前页" : "回到相机取景，不发送图片")
             }
         }
         .font(.system(size: 13))
@@ -280,16 +287,17 @@ struct Desk: View {
         .padding(.horizontal, 25).frame(height: 62)
     }
 
-    private var readingHints: some View {
-        HStack(spacing: 14) {
+    private func readingHints(compact: Bool) -> some View {
+        HStack(spacing: compact ? 8 : 14) {
             if reader.showNotes && !reader.lines.isEmpty {
-                HStack(spacing: 5) { keyHint("↑ ↓"); Text("选句看译文") }
-                HStack(spacing: 5) { keyHint("R"); Text("读本句") }
+                HStack(spacing: 5) { keyHint("↑ ↓"); Text(compact ? "选句" : "选句看译文") }
+                HStack(spacing: 5) { keyHint("R"); Text(compact ? "点读" : "读本句") }
                 if let id = reader.lineFocus.anchorID,
                    reader.lines.contains(where: { $0.order == id && reader.visibleKinds.contains($0.kind) }) {
                     HStack(spacing: 5) {
                         keyHint("↩")
-                        Text(reader.lineFocus.selectedID == nil ? "重新选中" : "取消选中")
+                        if compact { Text(reader.lineFocus.selectedID == nil ? "选中" : "收起") }
+                        else { Text(reader.lineFocus.selectedID == nil ? "重新选中" : "取消选中") }
                     }
                 }
             }
@@ -297,22 +305,18 @@ struct Desk: View {
                 HStack(spacing: 5) { keyHint("← →"); Text("翻页") }
             }
             Button { reader.toggleImmersion() } label: {
-                HStack(spacing: 5) { keyHint("Tab"); Text("沉浸阅读") }
+                HStack(spacing: 5) { keyHint("Tab"); Text(compact ? "沉浸" : "沉浸阅读") }
             }
             .disabled(!reader.canToggleImmersion)
         }
+        .fixedSize()
         .help("点台词框或原句查看中文，换句时自动收起上一句。按 Tab 或 Esc 退出沉浸阅读。")
     }
 
-    private var primaryButton: some View {
-        Button { reader.primaryAction(from: NSApp.currentEvent) } label: {
-            HStack(spacing: 12) {
-                Text(reader.primaryTitle)
-                keyHint("空格")
-            }
-        }
-        .buttonStyle(ActionStyle(primary: reader.nextPage != .chooseImage))
-        .disabled(!reader.canPerformPrimary)
+    private var translationButton: some View {
+        Button(reader.translationTitle) { reader.performTranslation() }
+            .buttonStyle(ActionStyle(primary: reader.nextPage == nil))
+            .disabled(!reader.canPerformTranslation)
     }
 }
 

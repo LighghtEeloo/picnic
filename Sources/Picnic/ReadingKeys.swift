@@ -11,26 +11,58 @@ extension Reader {
     var canUsePageReadingShortcut: Bool { canSwitch && canReadPage }
 
     // The menu can also receive a key equivalent outside the desk's local monitor.
-    @discardableResult
-    func pageReadingCommand(from event: NSEvent?) -> Bool {
-        guard canUsePageReadingShortcut else { return false }
+    private func performOnce(from event: NSEvent?, _ action: () -> Void) -> Bool {
         if let event, event.type == .keyDown {
             if let window = event.window, !window.acceptsReadingKeys { return false }
             if event.isARepeat { return true }
         }
-        togglePageReading()
+        action()
         return true
+    }
+
+    @discardableResult
+    func pageReadingCommand(from event: NSEvent?) -> Bool {
+        guard canUsePageReadingShortcut else { return false }
+        return performOnce(from: event) { togglePageReading() }
+    }
+
+    @discardableResult
+    func nextPageCommand(from event: NSEvent? = nil) -> Bool {
+        guard canSwitch, let nextPage else { return false }
+        return performOnce(from: event) {
+            switch nextPage {
+            case .reframe: reframe()
+            case .resumeCamera: newTranslation()
+            case .chooseImage: importing = true
+            }
+        }
+    }
+
+    private func handleSpace(_ event: NSEvent) -> Bool {
+        guard let action = spaceAction else { return false }
+        return performOnce(from: event) {
+            switch action {
+            case .preview, .confirm, .send: performTranslation()
+            case .readFromStart: togglePageReading(fromStart: true)
+            case .readFromFocus, .pause, .resume: togglePageReading()
+            case .nextPage: nextPageCommand()
+            }
+        }
     }
 
     /// Only plain reading keys and Shift+R. Arrows may also carry .numericPad and .function.
     func handleReadingKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown,
               event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-              sheet == nil, notice == nil, pending == nil, !openingPage, !requestingCamera else { return false }
+              sheet == nil, notice == nil, !importing, !openingPage, !requestingCamera else { return false }
 
         let key = Int(event.keyCode)
         let shift = event.modifierFlags.contains(.shift)
         guard !shift || key == kVK_ANSI_R else { return false }
+        // A second, independent press can confirm the frozen crop. Other
+        // reading keys stay inactive throughout the preview.
+        if key == kVK_Space { return handleSpace(event) }
+        guard pending == nil else { return false }
         switch key {
         case kVK_UpArrow, kVK_DownArrow:
             guard readingPageVisible, !previous, showNotes, !lines.isEmpty else { return false }
@@ -40,6 +72,8 @@ extension Reader {
             if !event.isARepeat { listen(to: id, slow: shift) }
         case kVK_ANSI_E:
             return pageReadingCommand(from: event)
+        case kVK_ANSI_N:
+            return nextPageCommand(from: event)
         case kVK_ANSI_S:
             guard speech.target != nil else { return false }
             if !event.isARepeat { speech.stop() }

@@ -6,18 +6,28 @@ import PicnicCore
 @MainActor @Observable
 final class LineFocus {
     // Deselecting collapses the translation without losing the reading position.
+    private enum State { case collapsed, selected, readToEnd }
+    private var state = State.collapsed
     private(set) var anchorID: Int?
-    private var selected = false
-    var selectedID: Int? { selected ? anchorID : nil }
+    var selectedID: Int? { state == .collapsed ? nil : anchorID }
+    var readToEnd: Bool { state == .readToEnd }
 
     func select(_ id: Int) {
         anchorID = id
-        selected = true
+        state = .selected
     }
 
     func toggle(_ id: Int) {
-        if selectedID == id { selected = false }
+        if selectedID == id { state = .collapsed }
         else { select(id) }
+    }
+
+    func finishReading() {
+        if state == .selected { state = .readToEnd }
+    }
+
+    func resetCompletion() {
+        if readToEnd { state = .selected }
     }
 
     // Keep a filtered-out sentence as a position, not an actionable selection.
@@ -42,12 +52,23 @@ final class Reader {
 
         var title: String { self == .chooseImage ? "继续翻译下一页…" : "继续翻译下一页" }
     }
+    enum SpaceAction: String {
+        case preview = "送译预览"
+        case confirm = "确认送译"
+        case send = "直接送译"
+        case readFromStart = "从头朗读"
+        case readFromFocus = "从本句连读"
+        case pause = "暂停朗读"
+        case resume = "继续朗读"
+        case nextPage = "下一页"
+    }
     enum Sheet: String, Identifiable {
         case inspect, previous, settings, speech
         var id: String { rawValue }
     }
 
     var sheet: Sheet? { didSet { if sheet != oldValue { speech.stop() } } }
+    var importing = false { didSet { if importing { speech.stop() } } }
     var notice: String?
     var showNotes = true { didSet { if !showNotes { speech.stop() } } }
     let speech: SpeechPlayer
@@ -55,6 +76,7 @@ final class Reader {
         didSet {
             defaults.set(try? JSONEncoder().encode(speechSettings), forKey: "speechSettings")
             if oldValue.source != speechSettings.source { speech.switchTo(speechSettings.source) }
+            if oldValue.includeSounds != speechSettings.includeSounds { lineFocus.resetCompletion() }
             recheckSpeech()
         }
     }
@@ -62,6 +84,7 @@ final class Reader {
     var visibleKinds: Set<Line.Kind> {
         didSet {
             defaults.set(visibleKinds.map(\.rawValue), forKey: "visibleKinds")
+            if visibleKinds != oldValue { lineFocus.resetCompletion() }
             recheckSpeech()
         }
     }
@@ -93,6 +116,7 @@ final class Reader {
     var readingOrder: ReadingOrder {
         didSet {
             defaults.set(try? JSONEncoder().encode(readingOrder), forKey: "readingOrder")
+            if readingOrder != oldValue { lineFocus.resetCompletion() }
             recheckSpeech()
         }
     }
@@ -158,10 +182,10 @@ final class Reader {
     var visible: CGImage? { pending ?? shot ?? frame }
     var readingPageVisible: Bool { pending == nil && (isSettingsPage || shot != nil) }
     var canToggleImmersion: Bool { readingPageVisible && canSwitch && failure == nil }
-    private var idle: Bool { !busy && !openingPage && !requestingCamera && sheet == nil && notice == nil }
+    private var idle: Bool { !busy && !openingPage && !importing && !requestingCamera && sheet == nil && notice == nil }
     var canSwitch: Bool { idle && pending == nil }
-    var canPerformPrimary: Bool { idle && !isSettingsPage && savedRegion == nil && visible != nil }
-    var canTranslate: Bool { canPerformPrimary && pending == nil }
+    var canPerformTranslation: Bool { idle && !isSettingsPage && savedRegion == nil && visible != nil }
+    var canTranslate: Bool { canPerformTranslation && pending == nil }
     var hasText: Bool { !lines.isEmpty || silent }
     var nextPage: NextPage? {
         guard shot != nil, pending == nil, !busy, failure == nil else { return nil }
@@ -169,22 +193,32 @@ final class Reader {
         return savedRegion == nil ? .reframe : .resumeCamera
     }
 
-    var primaryTitle: String {
-        if pending != nil { return "确认并送译" }
-        if nextPage == .reframe { return NextPage.reframe.title }
-        if shot == nil { return "翻译选区" }
-        return failure == nil ? "重新翻译" : "重试本页"
+    // The footer and the keyboard use the same decision. A page never falls
+    // through to translation just because a speech request has stopped.
+    var spaceAction: SpaceAction? {
+        guard idle else { return nil }
+        if pending != nil { return .confirm }
+        if framing { return confirmed ? .send : .preview }
+        guard readingPageVisible, !previous, failure == nil else { return nil }
+        if speech.continuous { return speech.paused ? .resume : .pause }
+        if nextPage != nil && (silent || lineFocus.readToEnd) { return .nextPage }
+        guard canReadPage else { return nil }
+        if !lineFocus.readToEnd, let id = lineFocus.selectedID,
+           lines.contains(where: { $0.order == id && visibleKinds.contains($0.kind) }) {
+            return .readFromFocus
+        }
+        return .readFromStart
     }
 
-    func primaryAction(from event: NSEvent? = nil) {
-        guard canPerformPrimary else { return }
-        // One physical press must never both capture the crop and approve it.
-        if let event, event.type == .keyDown {
-            guard !event.isARepeat, !(event.window is NSPanel),
-                  !(event.window?.firstResponder is NSTextView) else { return }
-        }
+    var translationTitle: String {
+        if pending != nil { return "确认并送译" }
+        if shot == nil { return "翻译选区" }
+        return failure == nil ? "重译本页" : "重试本页"
+    }
+
+    func performTranslation() {
+        guard canPerformTranslation else { return }
         if pending != nil { approve() }
-        else if nextPage == .reframe { reframe() }
         else { translate() }
     }
 
@@ -500,6 +534,7 @@ final class Reader {
         connection = UUID()
         camera.stop()
         cameraMessage = nil
+        importing = false
         sheet = nil
         revokeApproval()
         selection = Frame.full

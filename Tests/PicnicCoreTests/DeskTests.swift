@@ -42,7 +42,7 @@ import PicnicCore
 @MainActor
 @Test func previewRequiresConsent() async throws {
     let model = Reader()
-    #expect(!model.canPerformPrimary && !model.canTranslate)
+    #expect(!model.canPerformTranslation && !model.canTranslate)
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     defer { try? FileManager.default.removeItem(at: url) }
     try #require(Frame.png(Example.image)).write(to: url)
@@ -50,15 +50,15 @@ import PicnicCore
     #expect(model.framing)
     model.selection = CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
     model.region = .single
-    model.primaryAction()
+    model.performTranslation()
     #expect(model.pending?.width == 960)
     #expect(model.sheet == nil && model.visible === model.pending)
     #expect(!model.framing && !model.canTranslate && !model.busy)
-    #expect(model.canPerformPrimary && model.primaryTitle == "确认并送译")
+    #expect(model.canPerformTranslation && model.translationTitle == "确认并送译")
     model.translate() // A second crop request must not bypass the confirmation action.
     #expect(!model.busy && model.shot == nil && model.pending?.width == 960)
     model.cancelPreview()
-    #expect(model.primaryTitle == "翻译选区" && model.framing && model.visible?.width == 1920 && model.selection.width == 0.5)
+    #expect(model.translationTitle == "翻译选区" && model.framing && model.visible?.width == 1920 && model.selection.width == 0.5)
     model.translate()
     model.region = .detail
     #expect(model.pending == nil)
@@ -81,9 +81,13 @@ func exampleWindow() async throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = PageStore(directory: directory)
     let vox = VoicevoxEngine(server: VoicevoxServer(package: VoicevoxPackage(cache: directory)))
-    let reader = Reader(defaults: defaults, camera: camera, store: store, speechEngine: SimulatedSpeech(), voicevox: vox)
-    let host = NSHostingView(rootView: Desk(reader: reader).frame(width: 1220, height: 760)
-        .defaultAppStorage(defaults).environment(\.colorScheme, .light))
+    let speech = SimulatedSpeech()
+    let reader = Reader(defaults: defaults, camera: camera, store: store, speechEngine: speech, voicevox: vox)
+    func desk(_ width: CGFloat, _ height: CGFloat) -> some View {
+        Desk(reader: reader).frame(width: width, height: height)
+            .defaultAppStorage(defaults).environment(\.colorScheme, .light)
+    }
+    let host = NSHostingView(rootView: desk(1220, 760))
     host.frame = NSRect(x: 0, y: 0, width: 1220, height: 760)
     let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = host
@@ -188,9 +192,16 @@ func exampleWindow() async throws {
     try #require(rep.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("Immersive.png"))
     #expect(reader.handleReadingKey(tab))
     #expect(reader.lineFocus.selectedID == 2 && !reader.immersive)
+    host.rootView = desk(960, 620)
+    window.setContentSize(NSSize(width: 960, height: 620))
+    await Task.yield()
     host.layoutSubtreeIfNeeded()
-    host.cacheDisplay(in: host.bounds, to: rep)
-    reader.newTranslation()
+    let compact = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: compact)
+    try #require(compact.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("CompactKeys.png"))
+    host.rootView = desk(1220, 760)
+    window.setContentSize(NSSize(width: 1220, height: 760))
+    #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_N)))
     #expect(reader.framing && reader.entries.count == 1)
     reader.end()
     #expect(reader.isSettingsPage && reader.entries.count == 1 && camera.output == nil)
@@ -205,6 +216,14 @@ func exampleWindow() async throws {
     host.layoutSubtreeIfNeeded()
     host.cacheDisplay(in: host.bounds, to: rep)
     try #require(rep.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("SavedImage.png"))
+    reader.toggleLine(6)
+    #expect(reader.handleReadingKey(try readingKey(kVK_Space)))
+    speech.finish()
+    #expect(reader.spaceAction == .nextPage)
+    await Task.yield()
+    host.layoutSubtreeIfNeeded()
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try #require(rep.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("ReadToEnd.png"))
     reader.end()
 
     let config = NSHostingView(rootView: AgentSettings(reader: reader).buttonStyle(ActionStyle())

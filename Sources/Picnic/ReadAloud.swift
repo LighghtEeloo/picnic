@@ -246,15 +246,17 @@ extension Reader {
         speech.play(speechSettings.request(for: line), target: .page(line.order), paused: paused) { [weak self] in
             guard let self else { return }
             guard (!repeated && self.speechSettings.repeatLines) || self.nextSpokenLine != nil else {
-                self.speech.stop()
+                self.finishPageReading()
                 return
             }
             self.speech.afterGap(self.speechSettings.gap.seconds) { [weak self] in
                 guard let self else { return }
                 if !repeated && self.speechSettings.repeatLines && self.pageKinds.contains(line.kind) {
                     self.playPageLine(line, repeated: true)
+                } else if let next = self.nextSpokenLine {
+                    self.playPageLine(next)
                 } else {
-                    self.advanceSpeech()
+                    self.finishPageReading()
                 }
             }
         }
@@ -265,9 +267,10 @@ extension Reader {
         lineFocus.neighbor(in: orderedLines, kinds: pageKinds, forward: true)
     }
 
-    private func advanceSpeech() {
-        if let next = nextSpokenLine { playPageLine(next, paused: speech.paused) }
-        else { speech.stop() }
+    // Only a successful end of continuous playback completes this page.
+    private func finishPageReading() {
+        lineFocus.finishReading()
+        speech.stop()
     }
 
     private func refreshLookahead() {
@@ -280,7 +283,7 @@ extension Reader {
         guard let id = speech.target?.lineID else { return }
         let kinds = speech.continuous ? pageKinds : visibleKinds
         if lines.contains(where: { $0.order == id && kinds.contains($0.kind) }) { refreshLookahead() }
-        else if speech.continuous { advanceSpeech() }
+        else if speech.continuous, let next = nextSpokenLine { playPageLine(next, paused: speech.paused) }
         else { speech.stop() }
     }
 }

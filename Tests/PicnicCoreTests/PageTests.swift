@@ -95,7 +95,7 @@ struct PageTests {
         #expect(reader.handleReadingKey(enter))
         reader.toggleLine(3)
         #expect(reader.lineFocus.selectedID == 2)
-        #expect(!reader.busy && !reader.canPerformPrimary)
+        #expect(!reader.busy && !reader.canPerformTranslation)
     }
 
     @Test func localArrowsPreserveImmersionAndNeverTranslate() async throws {
@@ -120,7 +120,7 @@ struct PageTests {
                 try await Task.sleep(for: .milliseconds(10))
             }
             try #require(reader.selectedEntry?.id == entry.id)
-            #expect(!reader.canPerformPrimary && reader.lineFocus.selectedID == nil)
+            #expect(!reader.canPerformTranslation && reader.lineFocus.selectedID == nil)
         }
         try await turn(left, to: later)
         #expect(!reader.handleReadingKey(right))
@@ -183,11 +183,9 @@ struct PageTests {
     }
 
     @Test func secondSpaceSendsOnlyTheFrozenCropAndOpensOffline() async throws {
-        func space(repeating: Bool = false) throws -> NSEvent {
-            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                          windowNumber: 0, context: nil, characters: " ", charactersIgnoringModifiers: " ",
-                                          isARepeat: repeating, keyCode: 49))
-        }
+        let space = try readingKey(kVK_Space)
+        let heldSpace = try readingKey(kVK_Space, repeating: true)
+        let n = try readingKey(kVK_ANSI_N)
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer {
             defaults.removePersistentDomain(forName: suite)
@@ -204,8 +202,11 @@ struct PageTests {
         camera.output?(Example.image, 0)
         for _ in 0..<100 where reader.frame == nil { await Task.yield() }
         reader.selection = CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
-        reader.primaryAction(from: try space())
+        #expect(reader.spaceAction == .preview && !reader.handleReadingKey(n))
+        #expect(!reader.handleReadingKey(try readingKey(kVK_Space, modifiers: .command)))
+        #expect(reader.handleReadingKey(space))
         let frozen = try #require(reader.pending)
+        #expect(reader.spaceAction == .confirm && !reader.handleReadingKey(n))
         #expect(!reader.handleReadingKey(try readingKey(kVK_Tab)))
         #expect(!reader.handleReadingKey(try readingKey(kVK_Escape)))
         #expect(!reader.handleReadingKey(try readingKey(kVK_Return)))
@@ -215,12 +216,12 @@ struct PageTests {
         #expect(speech.requests.isEmpty)
         let png = try #require(Frame.png(frozen))
         #expect(reader.sheet == nil && frozen.width == 960 && !reader.framing && reader.nextPage == nil)
-        #expect(reader.canPerformPrimary && !reader.canSwitch && reader.primaryTitle == "确认并送译")
-        reader.primaryAction(from: try space(repeating: true))
+        #expect(reader.canPerformTranslation && !reader.canSwitch && reader.translationTitle == "确认并送译")
+        #expect(reader.handleReadingKey(heldSpace))
         #expect(!reader.busy && reader.pending === frozen && reader.shot == nil)
         reader.sheet = .inspect
-        #expect(!reader.canPerformPrimary)
-        reader.primaryAction(from: try space())
+        #expect(!reader.canPerformTranslation)
+        #expect(reader.spaceAction == nil && !reader.handleReadingKey(space))
         reader.sheet = nil
         #expect(reader.pending === frozen && !reader.busy)
         let other = Frame.rotate(Example.image, turns: 2)
@@ -228,22 +229,28 @@ struct PageTests {
         for _ in 0..<100 where reader.frame !== other { await Task.yield() }
         #expect(reader.frame === other && reader.visible === frozen)
         #expect(try await store.entries().isEmpty)
-        reader.primaryAction(from: try space())
-        #expect(reader.pending == nil && reader.shot === frozen && !reader.canPerformPrimary && reader.nextPage == nil)
-        reader.primaryAction(from: try space())
+        #expect(reader.handleReadingKey(space))
+        #expect(reader.pending == nil && reader.shot === frozen && !reader.canPerformTranslation && reader.nextPage == nil)
+        #expect(!reader.handleReadingKey(space) && !reader.handleReadingKey(n))
         try await waitForReply(reader)
-        reader.primaryAction(from: try space(repeating: true))
+        #expect(reader.handleReadingKey(heldSpace))
         #expect(reader.nextPage == .reframe && reader.shot === frozen)
-        #expect(reader.primaryTitle == "继续翻译下一页")
+        #expect(reader.spaceAction == .readFromStart && speech.requests.isEmpty)
         let entry = try #require(reader.entries.first)
         #expect(await translator.received == [png])
         #expect(try Data(contentsOf: entry.folder.appending(path: "page.png")) == png)
         #expect(reader.lines.count == 4 && reader.failure == nil)
 
-        reader.togglePageReading()
-        #expect(reader.speech.target == .page(2))
-        reader.primaryAction(from: try space())
+        #expect(reader.handleReadingKey(space))
+        #expect(reader.speech.target == .page(2) && reader.lineFocus.selectedID == 2)
+        #expect(reader.spaceAction == .pause)
+        speech.finish()
+        #expect(reader.spaceAction == .nextPage && reader.shot === frozen)
+        #expect(reader.handleReadingKey(heldSpace) && reader.shot === frozen)
+        #expect(reader.handleReadingKey(space))
         #expect(reader.framing && reader.visible === other && reader.nextPage == nil)
+        #expect(reader.spaceAction == .send && reader.handleReadingKey(heldSpace))
+        #expect(!reader.busy && reader.pending == nil)
         #expect(await translator.received == [png])
         #expect(reader.speech.target == nil && speech.current == nil && reader.previous)
         reader.sheet = .previous
@@ -253,15 +260,14 @@ struct PageTests {
         #expect(speech.current == nil)
         reader.lineFocus.toggle(1)
         await reader.openPage(entry)
-        #expect(!reader.canPerformPrimary && !reader.canTranslate && reader.lineFocus.selectedID == nil)
+        #expect(!reader.canPerformTranslation && !reader.canTranslate && reader.lineFocus.selectedID == nil)
         #expect(reader.nextPage == .resumeCamera)
-        reader.primaryAction(from: try space())
+        #expect(reader.spaceAction == .readFromStart && reader.handleReadingKey(space))
         #expect(!reader.busy && reader.pending == nil && reader.selectedEntry?.id == entry.id)
-        reader.togglePageReading()
         #expect(speech.requests.last?.text == "うん。")
-        reader.newTranslation()
+        #expect(reader.handleReadingKey(n))
         #expect(reader.framing && reader.device != nil && reader.visible === other && speech.current == nil)
-        reader.translate()
+        #expect(reader.spaceAction == .preview && reader.handleReadingKey(space))
         #expect(reader.pending != nil && !reader.busy)
         reader.end()
 
@@ -276,10 +282,102 @@ struct PageTests {
         #expect(reopened.lines[0].panelRow == 1 && reopened.lines[2].unclear)
         #expect(reopened.lines[0].box == lines[0].box)
         #expect(!reopened.canTranslate && reopened.device == nil && reopened.nextPage == .chooseImage)
+        #expect(reopened.handleReadingKey(n) && reopened.importing)
+        #expect(!reopened.handleReadingKey(n) && !reopened.handleReadingKey(space))
+        reopened.importing = false
+        #expect(reopened.selectedEntry?.id == entry.id && reopened.spaceAction == .readFromStart)
         reopened.newTranslation()
         #expect(reopened.isSettingsPage && reopened.visible === Example.image && reopened.selectedEntry == nil)
         #expect(!reopened.canTranslate && reopened.entries.count == 1 && reopened.nextPage == nil)
         #expect(await translator.received.count == 1)
+    }
+
+    @Test func nextShortcutSkipsReadingButNeverSendsCameraFrames() async throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let camera = SimulatedCamera()
+        camera.devices = [CameraOption(id: "mock", name: "Aurora")]
+        let translator = SampleTranslator(lines: lines)
+        let speech = SimulatedSpeech()
+        let reader = Reader(defaults: defaults, camera: camera, store: PageStore(directory: directory),
+                            speechEngine: speech) { _, _ in translator }
+        let n = try readingKey(kVK_ANSI_N)
+        #expect(!reader.handleReadingKey(n))
+        await reader.connect()
+        camera.output?(Example.image, 0)
+        for _ in 0..<100 where reader.frame == nil { await Task.yield() }
+        reader.translate()
+        reader.performTranslation()
+        try await waitForReply(reader)
+        reader.toggleImmersion()
+        #expect(reader.nextPage == .reframe && reader.immersive)
+        #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_N, repeating: true)))
+        #expect(!reader.handleReadingKey(try readingKey(kVK_ANSI_N, modifiers: .command)))
+        #expect(!reader.handleReadingKey(try readingKey(kVK_ANSI_N, modifiers: .shift)))
+        reader.sheet = .speech
+        #expect(!reader.nextPageCommand() && !reader.handleReadingKey(n))
+        reader.sheet = nil
+        #expect(reader.immersive && reader.handleReadingKey(n))
+        #expect(!reader.immersive && reader.framing && reader.spaceAction == .send)
+        #expect(!reader.handleReadingKey(n) && !reader.busy && speech.requests.isEmpty)
+        #expect(await translator.received.count == 1)
+        reader.end()
+    }
+
+    @Test func spaceWaitsForTheLastRepeatAndIgnoresInterruptedSpeech() async throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = PageStore(directory: directory)
+        let entry = try await store.save(png: #require(Frame.png(Example.image)), page: .lines(lines), region: .spread)
+        let speech = SimulatedSpeech()
+        let reader = Reader(defaults: defaults, store: store, speechEngine: speech)
+        let space = try readingKey(kVK_Space)
+        reader.speechSettings.gap = SentenceGap(seconds: 0)
+        reader.speechSettings.repeatLines = true
+        reader.speechSettings.autoRead = true
+        reader.visibleKinds = [.dialogue, .narration, .sound]
+        await reader.openPage(entry)
+        #expect(reader.spaceAction == .readFromStart && speech.requests.isEmpty)
+        #expect(reader.handleReadingKey(space))
+        #expect(reader.lineFocus.selectedID == 2 && speech.requests.count == 1)
+        #expect(reader.spaceAction == .pause && reader.handleReadingKey(space))
+        #expect(reader.spaceAction == .resume && speech.paused)
+        #expect(reader.handleReadingKey(try readingKey(kVK_Space, repeating: true)) && speech.paused)
+        #expect(reader.handleReadingKey(space) && !speech.paused)
+        let stale = try #require(speech.current)
+        #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_S)))
+        stale(.finished)
+        #expect(reader.spaceAction == .readFromFocus && !reader.importing)
+        reader.toggleLine(3)
+        speech.finish()
+        #expect(reader.spaceAction == .readFromFocus) // Auto-reading the last line is not a page read.
+        #expect(reader.handleReadingKey(space))
+        speech.finish(.unavailable)
+        #expect(reader.spaceAction == .readFromFocus && reader.speech.unavailable)
+        reader.toggleLine(3)
+        #expect(reader.spaceAction == .readFromStart && reader.lineFocus.selectedID == nil)
+        #expect(reader.handleReadingKey(space))
+        for _ in 0..<3 { speech.finish() }
+        #expect(speech.requests.suffix(4).map(\.text) == ["うん。", "うん。", "夏。", "夏。"])
+        #expect(reader.spaceAction == .pause && !reader.importing)
+        speech.finish()
+        #expect(reader.spaceAction == .nextPage && reader.lineFocus.selectedID == 3)
+        #expect(reader.handleReadingKey(space) && reader.importing)
+        reader.importing = false
+        #expect(reader.selectedEntry?.id == entry.id && reader.spaceAction == .nextPage)
+        reader.speechSettings.includeSounds = true
+        #expect(reader.spaceAction == .readFromFocus)
+        reader.visibleKinds = [.dialogue]
+        #expect(reader.lineFocus.selectedID == 3 && reader.spaceAction == .readFromStart)
+        reader.visibleKinds = []
+        #expect(reader.spaceAction == nil && !reader.handleReadingKey(space))
+        #expect(reader.handleReadingKey(try readingKey(kVK_ANSI_N)) && reader.importing)
     }
 
     @Test func continuingFromAStillPageNeedsANewImageAndFreshConsent() async throws {
@@ -298,9 +396,14 @@ struct PageTests {
         await reader.openPhoto(image)
         #expect(reader.nextPage == nil)
         reader.translate()
-        reader.primaryAction()
+        reader.performTranslation()
         try await waitForReply(reader)
         #expect(reader.silent && reader.nextPage == .chooseImage && reader.device == nil)
+        #expect(reader.spaceAction == .nextPage)
+        #expect(reader.handleReadingKey(try readingKey(kVK_Space)) && reader.importing)
+        reader.importing = false
+        #expect(reader.silent && reader.nextPageCommand() && reader.importing)
+        reader.importing = false
         await reader.openPhoto(image)
         #expect(reader.framing && reader.shot == nil && reader.nextPage == nil)
         reader.translate()
@@ -339,9 +442,12 @@ struct PageTests {
         camera.output?(Example.image, 0)
         for _ in 0..<100 where reader.frame == nil { await Task.yield() }
         reader.translate()
-        reader.primaryAction()
+        reader.performTranslation()
         try await waitForReply(reader)
         #expect(reader.hasText && reader.failure != nil && reader.nextPage == nil)
+        #expect(!reader.handleReadingKey(try readingKey(kVK_Space)))
+        #expect(!reader.handleReadingKey(try readingKey(kVK_ANSI_N)))
+        #expect(!reader.busy && reader.failure != nil)
         reader.translate()
         reader.stop()
         #expect(try await store.entries().isEmpty)

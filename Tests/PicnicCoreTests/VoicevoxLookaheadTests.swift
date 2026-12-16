@@ -107,8 +107,12 @@ struct VoicevoxLookaheadTests {
             #expect(reader.lineFocus.selectedID == 4)
             vox.finish()
             try await waitFor { vox.played == [0, 0, 3, 3] }
+            #expect(reader.spaceAction == .pause)
             vox.finish()
             #expect(vox.requests.count == 4 && reader.speech.target == nil)
+            #expect(reader.spaceAction == .nextPage)
+            reader.toggleLine(1)
+            #expect(reader.spaceAction == .readFromFocus)
         }
     }
 

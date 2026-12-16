@@ -229,7 +229,7 @@ struct SpeechTests {
             reader.togglePageReading()
             for _ in 0..<4 { engine.finish() }
             #expect(engine.requests.dropFirst().map(\.text) == ["きょう","きょう","またね","またね"])
-            #expect(reader.speech.target == nil && !reader.busy && !reader.canPerformPrimary)
+            #expect(reader.speech.target == nil && !reader.busy && !reader.canPerformTranslation)
             reader.listen(to: 3)
             #expect(engine.requests.last?.text == "ドン")
             reader.speechSettings.includeSounds = true
