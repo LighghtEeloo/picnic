@@ -27,6 +27,7 @@ struct PicnicApp: App {
                     }
                 .onDisappear { reader.end() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    reader.speech.voicevox.cancelInstall()
                     reader.end()
                 }
         }
@@ -39,6 +40,8 @@ struct PicnicApp: App {
                     .keyboardShortcut(",").disabled(!reader.canSwitch)
             }
             CommandMenu("阅读") {
+                Button("朗读设置…") { reader.sheet = .speech }
+                    .disabled(!reader.canSwitch)
                 Button(reader.primaryTitle) { reader.primaryAction(from: NSApp.currentEvent) }
                     .keyboardShortcut(.space, modifiers: [])
                     .disabled(!reader.canPerformPrimary)
@@ -122,6 +125,12 @@ struct Desk: View {
                 switch sheet {
                 case .inspect: Inspector(image: reader.visible)
                 case .settings: AgentSettings(reader: reader)
+                case .speech:
+                    VStack(spacing: 0) {
+                        SpeechSettingsView(reader: reader)
+                        Button("完成") { reader.sheet = nil }
+                            .keyboardShortcut(.cancelAction).padding(.bottom, 12)
+                    }.background(Color.paper)
                 case .previous:
                     if let image = reader.lastImage {
                         VStack {

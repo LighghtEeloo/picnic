@@ -146,9 +146,9 @@ struct ReadingPage: View {
                     controls(visible, compact: size.size.width < 1120)
                 }.frame(height: 52)
             }
-            if reader.speech.unavailable {
+            if let message = reader.speech.errorMessage {
                 HStack {
-                    Label("没有可用的日语语音，请在系统设置的「辅助功能」中下载。", systemImage: "speaker.slash")
+                    Label(message, systemImage: "speaker.slash")
                     Button("知道了") { reader.speech.stop() }
                 }.font(.callout).foregroundStyle(Color.persimmon)
             }
@@ -226,6 +226,9 @@ struct ReadingPage: View {
                 SpeechControls(reader: reader, compact: compact)
                     .disabled(!showNotes)
                     .padding(.leading, 5)
+                if reader.speech.voicevox.preparing {
+                    ProgressView().controlSize(.small).help("正在准备 VOICEVOX 声音")
+                }
             }
             Spacer()
             Picker("注音", selection: $pronunciation) {

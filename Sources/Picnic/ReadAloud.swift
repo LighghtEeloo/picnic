@@ -3,6 +3,10 @@ import Observation
 import PicnicCore
 
 struct SpeechSettings: Equatable, Codable {
+    enum Source: String, Codable { case system, voicevox }
+    // Optional so existing settings continue to decode as system speech.
+    var source: Source?
+    var voicevoxID: String?
     var voiceID = ""
     var rate = 1.0
     var gap = 1.0
@@ -11,8 +15,16 @@ struct SpeechSettings: Equatable, Codable {
     var includeSounds = false
     var repeatLines = false
 
+    var selectedVoiceID: String {
+        get { source == .voicevox ? voicevoxID ?? "" : voiceID }
+        set {
+            if source == .voicevox { voicevoxID = newValue }
+            else { voiceID = newValue }
+        }
+    }
+
     func request(for line: Line, slow: Bool = false) -> SpeechRequest {
-        SpeechRequest(text: line.speechText(preferKana: preferKana), voiceID: voiceID,
+        SpeechRequest(text: line.speechText(preferKana: preferKana), voiceID: selectedVoiceID,
                       rate: rate * (slow ? 0.75 : 1))
     }
 }
@@ -32,7 +44,10 @@ final class SpeechPlayer {
         }
     }
 
-    private let engine: any SpeechEngine
+    private let system: any SpeechEngine
+    let voicevox: VoicevoxEngine
+    private(set) var usingVoicevox: Bool
+    private var engine: any SpeechEngine { usingVoicevox ? voicevox : system }
     private(set) var target: Target?
     private(set) var paused = false
     private(set) var unavailable = false
@@ -41,7 +56,23 @@ final class SpeechPlayer {
     private var continuation: (@MainActor () -> Void)?
     private var pending: SpeechRequest?
 
-    init(engine: any SpeechEngine) { self.engine = engine }
+    init(engine: any SpeechEngine, voicevox: VoicevoxEngine, source: SpeechSettings.Source?) {
+        system = engine
+        self.voicevox = voicevox
+        usingVoicevox = source == .voicevox
+    }
+
+    func switchTo(_ source: SpeechSettings.Source?) {
+        stop()
+        usingVoicevox = source == .voicevox
+        if !usingVoicevox { voicevox.shutdown() }
+    }
+
+    var errorMessage: String? {
+        guard unavailable else { return nil }
+        if usingVoicevox { return (voicevox.failure ?? .synthesis).rawValue }
+        return "没有可用的日语语音，请在系统设置的「辅助功能」中下载。"
+    }
 
     var voices: [SpeechVoice] { engine.voices }
     var continuous: Bool { if case .page = target { true } else { false } }
@@ -119,7 +150,7 @@ final class SpeechPlayer {
 
 extension Reader {
     private var readingSpeechVisible: Bool {
-        sheet == .previous || (readingPageVisible && showNotes && !previous && sheet == nil && !openingPage)
+        sheet == .previous || (readingPageVisible && showNotes && !previous && (sheet == nil || sheet == .speech) && !openingPage)
     }
 
     var canReadPage: Bool {

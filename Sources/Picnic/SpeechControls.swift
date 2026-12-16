@@ -79,34 +79,88 @@ struct SpeechControls: View {
 struct SpeechSettingsView: View {
     @Bindable var reader: Reader
     @Environment(\.dismiss) private var dismiss
-    @State private var voices: [SpeechVoice] = []
+    @State private var systemVoices: [SpeechVoice] = []
+    @State var managing = false
 
     var body: some View {
+        let vox = reader.speech.voicevox
+        return VStack(spacing: 0) {
+            if managing {
+                VoicevoxSetup(reader: reader, back: { managing = false })
+            } else {
+                settings
+            }
+        }
+        .buttonStyle(.bordered)
+        .toggleStyle(.checkbox)
+        .tint(.persimmon)
+        .foregroundStyle(Color.ink)
+        .padding(18)
+        .frame(width: 368)
+        .background(Color.paper)
+        .onAppear {
+            vox.refresh(requested: reader.speech.usingVoicevox)
+            if reader.speech.usingVoicevox {
+                if vox.installed { vox.prepare() }
+                else { reader.speechSettings.source = nil }
+            }
+            if !reader.speech.usingVoicevox { systemVoices = reader.speech.voices }
+            if vox.progress != nil || vox.installError != nil { managing = true }
+        }
+        .onChange(of: reader.speech.usingVoicevox) { _, active in
+            if active { vox.prepare() }
+            else { systemVoices = reader.speech.voices }
+        }
+        .onDisappear { if reader.speech.target == .sample { reader.speech.stop() } }
+    }
+
+    private var settings: some View {
         let player = reader.speech
+        let vox = player.voicevox
+        let voices = player.usingVoicevox ? vox.voices : systemVoices
         let sample = player.target == .sample
         let options = reader.speechSettings
         return VStack(alignment: .leading, spacing: 13) {
             HStack {
                 Label("朗读设置", systemImage: "waveform").font(.headline)
                 Spacer()
-                Text("macOS · 本机合成").font(.caption).foregroundStyle(Color.muted)
+                Button {
+                    managing = true
+                } label: {
+                    HStack(spacing: 4) {
+                        if vox.progress != nil { ProgressView().controlSize(.mini) }
+                        Text(vox.progress != nil ? "安装管理" : vox.installed ? "管理 VOICEVOX" : "安装 VOICEVOX…")
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }
+                }.buttonStyle(.plain).foregroundStyle(Color.persimmon)
+            }
+            if vox.installed {
+                Picker("朗读引擎", selection: Binding(get: { player.usingVoicevox }, set: {
+                    reader.speechSettings.source = $0 ? .voicevox : nil
+                })) {
+                    Text("macOS 系统语音").tag(false)
+                    Text("VOICEVOX").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().disabled(vox.progress != nil)
             }
             HStack {
-                Picker("日语音色", selection: $reader.speechSettings.voiceID) {
-                    Text("系统默认").tag("")
-                    if !options.voiceID.isEmpty && !voices.contains(where: { $0.id == options.voiceID }) {
-                        Text("音色不可用 · 使用默认").tag(options.voiceID)
+                Picker("日语音色", selection: $reader.speechSettings.selectedVoiceID) {
+                    Text(player.usingVoicevox ? "引擎默认" : "系统默认").tag("")
+                    if !options.selectedVoiceID.isEmpty && !voices.contains(where: { $0.id == options.selectedVoiceID }) {
+                        Text("音色不可用 · 使用默认").tag(options.selectedVoiceID)
                     }
                     ForEach(voices) { voice in Text(voice.name).tag(voice.id) }
-                }
+                }.lineLimit(1).disabled(player.usingVoicevox && voices.isEmpty)
                 Button(sample ? "停止" : "试听") {
                     if sample { player.stop() }
                     else { player.play(options.request(for: Example.lines[2]), target: .sample) }
                 }.help("次の駅で降りようか。")
             }
-            if player.unavailable {
-                Text("请在系统设置的「辅助功能」中下载日语系统声音。")
-                    .font(.callout).foregroundStyle(Color.persimmon)
+            if player.usingVoicevox && vox.preparing {
+                HStack { ProgressView().controlSize(.small); Text("正在本机准备声音…") }.foregroundStyle(Color.muted)
+            } else if let message = player.errorMessage ?? (player.usingVoicevox ? vox.failure?.rawValue : nil) {
+                Text(message).font(.callout).foregroundStyle(Color.persimmon)
+            } else if player.usingVoicevox, let voice = voices.first(where: { $0.id == options.selectedVoiceID }) ?? voices.first {
+                Text("VOICEVOX：" + voice.name).font(.caption).foregroundStyle(Color.muted)
             }
             Grid(horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
@@ -129,6 +183,7 @@ struct SpeechSettingsView: View {
             Toggle("连续朗读时每句读两遍", isOn: $reader.speechSettings.repeatLines)
             HStack {
                 Button("从头朗读") {
+                    if reader.sheet == .speech { reader.sheet = nil }
                     reader.togglePageReading(fromStart: true)
                     dismiss()
                 }
@@ -140,14 +195,5 @@ struct SpeechSettingsView: View {
             Text("R 重听  ·  ⇧R 慢读  ·  P 连读 / 暂停  ·  S 停止")
                 .font(.caption).foregroundStyle(Color.muted)
         }
-        .buttonStyle(.bordered)
-        .toggleStyle(.checkbox)
-        .tint(.persimmon)
-        .foregroundStyle(Color.ink)
-        .padding(18)
-        .frame(width: 344)
-        .background(Color.paper)
-        .onAppear { voices = player.voices }
-        .onDisappear { if player.target == .sample { player.stop() } }
     }
 }

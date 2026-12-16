@@ -35,7 +35,7 @@ final class RevealedLines {
 final class Reader {
     private enum Source { case settingsPage, still, camera(CameraOption) }
     enum Sheet: String, Identifiable {
-        case inspect, previous, settings
+        case inspect, previous, settings, speech
         var id: String { rawValue }
     }
 
@@ -46,6 +46,7 @@ final class Reader {
     var speechSettings: SpeechSettings {
         didSet {
             defaults.set(try? JSONEncoder().encode(speechSettings), forKey: "speechSettings")
+            if oldValue.source != speechSettings.source { speech.switchTo(speechSettings.source) }
             if oldValue.includeSounds != speechSettings.includeSounds { recheckSpeechFilter() }
         }
     }
@@ -103,15 +104,21 @@ final class Reader {
     init(defaults: UserDefaults = .standard, camera: any CameraInput = Camera(),
          store: PageStore = PageStore(),
          speechEngine: any SpeechEngine = SystemSpeechEngine(),
+         voicevox: VoicevoxEngine = VoicevoxEngine(),
          makeTranslator: @escaping (AgySettings, ReadingOrder) -> any Translator = {
              AgyTranslator(settings: $0, readingOrder: $1)
          }) {
         self.defaults = defaults
         self.camera = camera
         self.store = store
-        speech = SpeechPlayer(engine: speechEngine)
-        speechSettings = defaults.data(forKey: "speechSettings")
+        var preferences = defaults.data(forKey: "speechSettings")
             .flatMap { try? JSONDecoder().decode(SpeechSettings.self, from: $0) } ?? SpeechSettings()
+        if preferences.source == .voicevox && !voicevox.installed {
+            voicevox.refresh(requested: true)
+            preferences.source = nil
+        }
+        speechSettings = preferences
+        speech = SpeechPlayer(engine: speechEngine, voicevox: voicevox, source: preferences.source)
         self.makeTranslator = makeTranslator
         visibleKinds = Set(defaults.stringArray(forKey: "visibleKinds")?.compactMap(Line.Kind.init(rawValue:))
                            ?? Line.Kind.allCases)
@@ -457,6 +464,7 @@ final class Reader {
     }
 
     func end() {
+        speech.voicevox.shutdown()
         replaceSource(.settingsPage, frame: Example.image)
         region = .spread
         lines = Example.lines

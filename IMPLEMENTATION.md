@@ -82,8 +82,20 @@
 `SpeechPlayer` 管理单句、停顿和暂停，用请求标识丢弃切页或切句后迟到的回调。
 
 `SpeechEngine` 只负责提供音色和播放一条日语请求，支持暂停、继续、停止与完成回调。
-`SystemSpeechEngine` 使用 macOS 的 `AVSpeechSynthesizer`，不运行外部进程。接入 VOICEVOX 时由其适配器负责本机合成和音频播放，
-不需要访问书页、中文译文或修改连读逻辑。应用不探测或启动 VOICEVOX。
+`SystemSpeechEngine` 使用 macOS 的 `AVSpeechSynthesizer`。`VoicevoxEngine` 负责本机合成，使用 `AVAudioPlayer` 播放内存中的 WAV。
+两者分别保存音色，共用注音、语速和连读逻辑。切换引擎时停止朗读，缓存不可用时可用系统语音继续阅读。
+
+### VOICEVOX 的安装与进程
+
+`VoicevoxPackage` 按架构固定[官方发行包](https://github.com/VOICEVOX/voicevox_engine/releases/tag/0.26.2)的文件名、大小和 SHA-256。
+确认安装后检查目标目录和可用空间，在应用缓存 `Picnic/VOICEVOX/.install` 内下载并逐段校验，Intel 版按顺序拼接分卷。
+用系统 `ditto` 解压 VVPP，再将引擎移入 `runtime`，检查入口、清单、核心库和模型。成功、失败、取消都清理暂存文件。
+卸载只删除带 Picnic 标记的运行目录与暂存目录，拒绝沿符号链接清理。
+
+`VoicevoxServer` 只启动该副本，将子进程的主目录和临时目录放在运行目录内。绑定 `127.0.0.1` 的动态端口，
+从子进程的启动消息读取端口，不探测其他服务，不跟随 HTTP 重定向。从 `/speakers` 取说话音色，
+把单句日文和音色编号交给 `/audio_query`，设置 `speedScale` 后向 `/synthesis` 请求音频。
+停止播放会取消待合成的请求。切回系统语音、结束阅读或退出时终止子进程，卸载前等待它退出。
 
 ### 模型与命令行
 

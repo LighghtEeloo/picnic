@@ -48,7 +48,7 @@ open .build/Picnic.app
 
 ## 听日语原文
 
-点台词卡外侧的喇叭听日文，再点停止。点另一句立即换句。朗读使用 macOS 的本机日语语音，不需要 agy，不展开中文。
+点台词卡外侧的喇叭听日文，再点停止。点另一句立即换句。朗读默认使用 macOS 的本机日语语音，不需要 agy，不展开中文。
 可以在设置页用第三句「次の駅で降りようか。」试听，也可以直接读已保存的书页。
 
 点「朗读本页」从选中句开始，未选句时从头读。↑↓ 可以跳句。连读遵循当前的阅读顺序和筛选，读到页末停止。
@@ -56,6 +56,15 @@ open .build/Picnic.app
 
 「优先使用台词注音」默认开启，使用已对齐的平假名，缺失处读原文。即使屏幕显示罗马音或关闭注音，朗读也优先用平假名。
 如果没有日语声音，请在 macOS「系统设置 → 辅助功能」中下载日语系统声音。
+
+### 安装和卸载 VOICEVOX
+
+想换角色和说话风格，打开菜单「阅读 → 朗读设置…」，或点「朗读本页」旁的下拉箭头。点「安装 VOICEVOX…」先看空间和[使用条款](https://voicevox.hiroshiba.jp/term/)，**确认安装**后才下载[官方引擎和音色](https://github.com/VOICEVOX/voicevox_engine/releases/tag/0.26.2)，不装编辑器。
+
+下载约 1.99 GB，安装后约占 2.25 GB（Intel Mac 约 2.27 GB）。安装前至少留出 **5 GB**。可以中途取消，收起面板不会中断安装。
+装好后返回朗读设置，选择音色并试听。合成在本机完成，随时可切回系统语音。
+
+引擎放在 `~/Library/Caches/Picnic/VOICEVOX/`。点「管理 VOICEVOX → 卸载…」只移除 Picnic 管理的副本，保留本机书页和其他安装。若系统清理了缓存，需重新确认安装。
 
 ## 阅读顺序
 
@@ -79,7 +88,7 @@ Picnic 通过 ACP 会话设置模型和档位，不把 `--model` 或 `--effort` 
 
 ```sh
 swift test                                   # 默认离线，不开相机
-PICNIC_RENDER=1 swift test --filter exampleWindow # 离屏渲染到 .build/，含 ReadAloud.png 和 SpeechSettings.png
+PICNIC_RENDER=1 swift test --filter exampleWindow # 离屏渲染到 .build/，含 ReadAloud.png、SpeechSettings.png 和 VoicevoxSetup.png
 ```
 
 如需验证真实送译，`PICNIC_TEST_SAMPLE=1 swift test --filter liveSample` 会调用 agy 一次，只发送自制样图和指令，可能消耗额度。

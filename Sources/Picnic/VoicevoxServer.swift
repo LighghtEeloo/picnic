@@ -1,0 +1,150 @@
+import Foundation
+
+private final class LocalSpeechOnly: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+/// Launch our own engine with port zero. Read its actual bound port from Uvicorn,
+/// rather than sending a reader's text to whatever happens to be on port 50021.
+@MainActor
+final class VoicevoxServer {
+    let package: VoicevoxPackage
+    private let session: URLSession
+    private var process: Process?
+    private var output: FileHandle?
+    private var startup = ""
+    private var port: Int?
+    private var catalog: [SpeechVoice] = []
+
+    init(package: VoicevoxPackage, configuration: URLSessionConfiguration = .ephemeral) {
+        self.package = package
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.connectionProxyDictionary = [:]
+        configuration.timeoutIntervalForRequest = 60
+        self.session = URLSession(configuration: configuration, delegate: LocalSpeechOnly(), delegateQueue: nil)
+    }
+
+    static func parsePort(_ text: String) -> Int? {
+        guard let marker = text.range(of: "Uvicorn running on http://127.0.0.1:") else { return nil }
+        let tail = text[marker.upperBound...]
+        let digits = tail.prefix(while: \.isNumber)
+        guard digits.count < tail.count, tail[digits.endIndex].isWhitespace,
+              let port = Int(digits), (1...65535).contains(port) else { return nil }
+        return port
+    }
+
+    private func launch() throws {
+        shutdown()
+        guard package.installed else { throw VoicevoxFailure.missing }
+        let home = package.runtime.appending(path: "home", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let task = Process()
+        task.executableURL = package.executable
+        task.currentDirectoryURL = package.runtime
+        task.arguments = ["--host", "127.0.0.1", "--port", "0", "--disable_mutable_api", "--output_log_utf8"]
+        task.environment = ["HOME": home.path, "TMPDIR": home.path, "LANG": "en_US.UTF-8",
+                            "PATH": "/usr/bin:/bin", "PYTHONNOUSERSITE": "1"]
+        let pipe = Pipe()
+        let handle = pipe.fileHandleForReading
+        output = handle
+        task.standardInput = FileHandle.nullDevice
+        task.standardError = pipe
+        task.standardOutput = pipe
+        handle.readabilityHandler = { [weak self, weak task] stream in
+            let bytes = stream.availableData
+            guard !bytes.isEmpty else { stream.readabilityHandler = nil; return }
+            Task { @MainActor in
+                guard let self, let task, task === self.process, self.port == nil else { return }
+                self.startup += String(decoding: bytes, as: UTF8.self)
+                self.port = Self.parsePort(self.startup)
+                self.startup = self.port == nil ? String(self.startup.suffix(512)) : ""
+            }
+        }
+        process = task
+        do { try task.run() }
+        catch { shutdown(); throw VoicevoxFailure.launch }
+    }
+
+    @discardableResult func shutdown() -> Process? {
+        let child = process
+        process = nil
+        port = nil
+        catalog = []
+        startup = ""
+        if let child, child.isRunning { child.terminate() }
+        output?.readabilityHandler = nil
+        output = nil
+        return child
+    }
+
+    private func send(_ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
+        try Task.checkCancellation()
+        guard let process, process.isRunning, let port else { throw VoicevoxFailure.launch }
+        var url = URLComponents()
+        url.scheme = "http"
+        url.host = "127.0.0.1"
+        url.port = port
+        url.path = path
+        if !query.isEmpty {
+            url.queryItems = query
+            url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let endpoint = url.url else { throw VoicevoxFailure.synthesis }
+        var request = URLRequest(url: endpoint)
+        if !query.isEmpty { request.httpMethod = "POST" }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard process === self.process, process.isRunning,
+              (response as? HTTPURLResponse)?.statusCode == 200 else { throw VoicevoxFailure.synthesis }
+        return data
+    }
+
+    private struct Speaker: Decodable {
+        struct Style: Decodable { let name: String; let id: Int; let type: String? }
+        let name: String
+        let styles: [Style]
+    }
+
+    func voices() async throws -> [SpeechVoice] {
+        try Task.checkCancellation()
+        if process?.isRunning != true { try launch() }
+        guard let child = process else { throw VoicevoxFailure.launch }
+        if !catalog.isEmpty { return catalog }
+        for _ in 0..<600 where port == nil && child.isRunning && child === process {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard child === process else { throw CancellationError() }
+        guard port != nil, child.isRunning else { shutdown(); throw VoicevoxFailure.launch }
+        let data = try await send("/speakers")
+        let speakers = try JSONDecoder().decode([Speaker].self, from: data)
+        catalog = speakers.flatMap { speaker in
+            speaker.styles.filter { $0.type == nil || $0.type == "talk" }.map {
+                SpeechVoice(id: String($0.id), name: speaker.name + " · " + $0.name)
+            }
+        }
+        guard !catalog.isEmpty else { throw VoicevoxFailure.launch }
+        return catalog
+    }
+
+    func audio(for request: SpeechRequest) async throws -> Data {
+        let choices = try await voices()
+        guard let voice = choices.first(where: { $0.id == request.voiceID }) ?? choices.first else {
+            throw VoicevoxFailure.synthesis
+        }
+        let speaker = URLQueryItem(name: "speaker", value: voice.id)
+        let raw = try await send("/audio_query", query: [speaker, .init(name: "text", value: request.text)])
+        guard var query = try JSONSerialization.jsonObject(with: raw) as? [String: Any],
+              query["accent_phrases"] != nil else { throw VoicevoxFailure.synthesis }
+        query["speedScale"] = request.rate
+        return try await send("/synthesis", query: [speaker], body: JSONSerialization.data(withJSONObject: query))
+    }
+}
