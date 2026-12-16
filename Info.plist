@@ -3,13 +3,23 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key><string>Picnic</string>
+    <key>CFBundleDisplayName</key><string>Picnic</string>
     <key>CFBundleExecutable</key><string>Picnic</string>
-    <key>CFBundleIdentifier</key><string>local.picnic.reader</string>
+    <key>CFBundleIdentifier</key><string>io.github.lighghteeloo.picnic</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleVersion</key><string>7</string>
     <key>CFBundleShortVersionString</key><string>0.0.7</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh_CN</string>
+    </array>
+    <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Yuchen Jiang. Dual-licensed under MIT and Apache-2.0.</string>
     <key>NSCameraUsageDescription</key><string>连接相机以在本机预览书页。确认送译后才向 agy 提交选区内的静态图片。</string>
     <key>NSCameraUseContinuityCameraDeviceType</key><true/>
 </dict>
