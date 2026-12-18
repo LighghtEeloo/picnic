@@ -107,7 +107,7 @@ private func withMockScript<T>(_ body: String, run: (URL) async throws -> T) asy
     return try await run(url)
 }
 
-private func mock(_ body: String, settings: TranslationSettings = .init(), timeout: Duration = .seconds(3),
+private func mock(_ body: String, settings: TranslationSettings = .init(provider: .agy), timeout: Duration = .seconds(3),
                   onLine: @Sendable (Line) async -> Void = { _ in }) async throws -> Page {
     try await withMockScript(body) { url in
         try await AgentTranslator(executable: url, timeout: timeout, settings: settings)
@@ -115,11 +115,73 @@ private func mock(_ body: String, settings: TranslationSettings = .init(), timeo
     }
 }
 
-private func mockModels(_ body: String, settings: TranslationSettings = .init(),
+private func mockModels(_ body: String, settings: TranslationSettings = .init(provider: .agy),
                         timeout: Duration = .seconds(3)) async throws -> [ModelOption] {
     try await withMockScript(body) { url in
         try await AgentTranslator(executable: url, timeout: timeout, settings: settings).availableModels()
     }
+}
+
+@Test func customCommandDefaultsAndPersistence() async throws {
+    var settings = TranslationSettings()
+    #expect(TranslationProvider.allCases == [.custom, .agy, .codex, .claude])
+    #expect(settings.provider == .custom && settings.label == "自定义命令")
+    #expect(settings.resolvedExecutable() == nil && settings.targetSummary.contains("未配置"))
+    #expect(!settings.provider.supportsModelCatalog && settings.provider.choices(from: []).isEmpty)
+    #expect(TranslationProvider.allCases.allSatisfy { !$0.modelPlaceholder.contains("例如") })
+    await #expect(throws: TranslationError.launch) {
+        try await AgentTranslator().translate(png: Data(), region: .single) { _ in }
+    }
+    await #expect(throws: TranslationError.incompatible) { try await AgentTranslator().availableModels() }
+    let old = Data(#"{"provider":"codex","codex":{"modelID":"saved"}}"#.utf8)
+    settings = try JSONDecoder().decode(TranslationSettings.self, from: old)
+    #expect(settings.provider == .codex && settings.custom == ProviderConfig())
+    settings.provider = .custom
+    settings.custom = ProviderConfig(flags: "--mode test", executablePath: "~/My Tools/translate")
+    #expect(try settings.arguments() == ["--mode", "test"])
+    #expect(settings.targetSummary.contains("~/My Tools/translate"))
+    let saved = try JSONEncoder().encode(settings)
+    #expect(try JSONDecoder().decode(TranslationSettings.self, from: saved) == settings)
+    for bad in [ProviderConfig(executablePath: "relative"), ProviderConfig(executablePath: "/tmp/../tool"),
+                ProviderConfig(flags: "one\ntwo"), ProviderConfig(flags: "a\0b"), ProviderConfig(modelID: "hidden")] {
+        settings.custom = bad
+        #expect(throws: TranslationError.parameters) { try settings.arguments() }
+    }
+    settings.resetActive()
+    #expect(settings.resolvedExecutable() == nil && settings.codex.modelID == "saved")
+}
+
+@Test func customCommandStreamsPage() async throws {
+    let script = """
+    IFS= read -r request || exit 1
+    if read -r extra; then exit 2; fi
+    case "$request" in *'"pngBase64":"AQID"'*) ;; *) exit 3 ;; esac
+    case "$request" in *'"prompt":"'*'跨页'*) ;; *) exit 4 ;; esac
+    [ "$#" = 2 ] && [ "$1" = --mode ] && [ "$2" = '$HOME' ] || exit 5
+    printf '%s\\n%s' '\(first)' '\(second)'
+    """
+    try await withMockScript(script) { url in
+        let settings = TranslationSettings(custom: ProviderConfig(flags: "--mode $HOME", executablePath: url.path))
+        let page = try await AgentTranslator(settings: settings).translate(png: Data([1, 2, 3]), region: .spread) { _ in }
+        #expect(page == .lines([Line(1, .right, "右上", "海だ", "是海"),
+                                Line(2, .left, nil, "□", "□", kind: .sound, unclear: true)]))
+    }
+    let silent = "read -r request\necho '{\"silent\":true}'"
+    #expect(try await mock(silent, settings: .init()) == .silent)
+    await #expect(throws: TranslationError.agent) { try await mock(silent + "\nexit 1", settings: .init()) }
+    await #expect(throws: TranslationError.invalidLine) {
+        try await mock("read -r request\necho '\(second)'", settings: .init())
+    }
+    await #expect(throws: TranslationError.incomplete) { try await mock("read -r request", settings: .init()) }
+    await #expect(throws: TranslationError.timeout) {
+        try await mock(silent + "\nexec 1>&-\nexec sleep 2", settings: .init(), timeout: .milliseconds(200))
+    }
+    let task = Task {
+        try await mock("read -r request\necho '\(first)'\nexec sleep 2", settings: .init()) { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
 }
 
 @Test func agentStream() async throws {
@@ -157,7 +219,7 @@ private func mockModels(_ body: String, settings: TranslationSettings = .init(),
 @Test(.enabled(if: ProcessInfo.processInfo.environment["PICNIC_TEST_SAMPLE"] == "1"))
 func liveSample() async throws {
     let png = try #require(await Frame.png(Example.image))
-    var settings = TranslationSettings()
+    var settings = TranslationSettings(provider: .agy)
     if let raw = ProcessInfo.processInfo.environment["PICNIC_TEST_PROVIDER"],
        let provider = TranslationProvider(rawValue: raw) {
         settings.provider = provider
@@ -198,7 +260,7 @@ func liveSample() async throws {
 
 @Test func commandLineValidationAcrossProviders() throws {
     // Antigravity (agy)
-    var settings = TranslationSettings()
+    var settings = TranslationSettings(provider: .agy)
     // No provider starts from a built-in model: an empty ID leaves model and level to the CLI.
     #expect(settings.provider == .agy && TranslationProvider.allCases.allSatisfy { settings[$0] == ProviderConfig() })
     #expect(try settings.arguments(for: .agy).first == "acp")
@@ -283,12 +345,12 @@ func liveSample() async throws {
     #expect(TranslationProvider.agy.effortOptions(for: agyCatalog[1]) == ["low", "high"])
     #expect(TranslationProvider.agy.effortOptions(for: agyCatalog[3]) == [""])
     #expect(TranslationProvider.agy.effortOptions(for: nil) == TranslationProvider.agy.effortLevels)
-    // Before any catalog, every provider offers only the account default.
-    for provider in TranslationProvider.allCases {
+    // Before any catalog, built-in providers offer only the account default.
+    for provider in TranslationProvider.allCases where provider != .custom {
         #expect(provider.choices(from: []).map(\.id) == [""])
     }
 
-    var settings = TranslationSettings()
+    var settings = TranslationSettings(provider: .agy)
     #expect(settings.pickedModel == "" && settings.pickedEffort == "")
     #expect(settings.issue(in: agyCatalog) == nil)
     // A family without the current level falls back to its lowest level, never a pricier one.
@@ -438,7 +500,7 @@ func liveSample() async throws {
     read -r photo
     case "$photo" in *image*) ;; *) exit 6;; esac
     """#
-    var settings = TranslationSettings()
+    var settings = TranslationSettings(provider: .agy)
     settings.agy.modelID = "gemini-4-hydrogen-medium"
     let reply = "\n" + update + "\necho '{\"id\":5,\"result\":{\"stopReason\":\"end_turn\"}}'"
     let page = try await mock(prefix + "\n" + config + reply, settings: settings)
@@ -466,10 +528,10 @@ func liveSample() async throws {
         try await mock("printf '%s\\n' 'non-json banner'\n" + initialize)
     }
 
-    // Persisted settings referencing an unknown/removed provider fall back to agy without losing other configs.
+    // Persisted settings referencing an unknown/removed provider fall back to custom without losing other configs.
     let removedProvider = Data(#"{"provider":"gemini","codex":{"modelID":"gpt-5.4","effort":"low"}}"#.utf8)
     let decoded = try JSONDecoder().decode(TranslationSettings.self, from: removedProvider)
-    #expect(decoded.provider == .agy)
+    #expect(decoded.provider == .custom)
     #expect(decoded.codex.modelID == "gpt-5.4" && decoded.codex.effort == "low")
 
     // Malformed non-string provider values still fail decoding.
@@ -621,8 +683,8 @@ func liveSample() async throws {
     #expect(settings.label == "Claude · Sonnet · Low")
     settings.claude.modelID = "claude-opus-4-1"
     #expect(settings.label == "Claude · opus-4-1 · Low")
-    #expect(TranslationSettings().label == "agy · 默认")
-    #expect(TranslationSettings().targetSummary == "Antigravity  ·  默认模型")
+    #expect(TranslationSettings(provider: .agy).label == "agy · 默认")
+    #expect(TranslationSettings(provider: .agy).targetSummary == "Antigravity  ·  默认模型")
     #expect(TranslationError.auth.message(for: .claude).contains("claude"))
     #expect(TranslationError.launch.message(for: .codex).contains("codex"))
     #expect(TranslationError.auth.message(for: .agy).contains("agy"))

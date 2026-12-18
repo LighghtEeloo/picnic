@@ -103,24 +103,31 @@ struct AgentSettings: View {
 
             Divider()
 
-            Text("模型与档位").font(.headline)
-            modelRow
-            effortRow
-            VStack(alignment: .leading, spacing: 4) {
-                if let modelProblem {
-                    Text(modelProblem).foregroundStyle(Color.persimmon)
-                } else if let catalog {
-                    let count = catalog.filter { !$0.id.isEmpty }.count
-                    Text("已从 \(provider.displayName) 读取 \(count) 个可用模型，列表外的模型不能保存。")
-                        .foregroundStyle(Color.muted)
-                } else if let remembered {
-                    let time = remembered.readAt.formatted(date: .abbreviated, time: .shortened)
-                    Text("列表来自 \(time) 的读取，仅供挑选；点 ↻ 重新读取后才核对所选模型。")
-                        .foregroundStyle(Color.muted)
+            if provider == .custom {
+                Text("选择可信的本机程序，或切换到上方的内置服务。")
+                    .font(.headline)
+                Text("程序从标准输入读取一行 JSON，包含书页图片（pngBase64）和翻译指令（prompt）。按指令将每句译文以一行 JSON 写到标准输出，成功后以状态码 0 退出。")
+                    .font(.callout).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("模型与档位").font(.headline)
+                modelRow
+                effortRow
+                VStack(alignment: .leading, spacing: 4) {
+                    if let modelProblem {
+                        Text(modelProblem).foregroundStyle(Color.persimmon)
+                    } else if let catalog {
+                        let count = catalog.filter { !$0.id.isEmpty }.count
+                        Text("已从 \(provider.displayName) 读取 \(count) 个可用模型，列表外的模型不能保存。")
+                            .foregroundStyle(Color.muted)
+                    } else if let remembered {
+                        let time = remembered.readAt.formatted(date: .abbreviated, time: .shortened)
+                        Text("列表来自 \(time) 的读取，仅供挑选；点 ↻ 重新读取后才核对所选模型。")
+                            .foregroundStyle(Color.muted)
+                    }
+                    Text(provider.modelHelp).foregroundStyle(Color.muted)
                 }
-                Text(provider.modelHelp).foregroundStyle(Color.muted)
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            .font(.callout).fixedSize(horizontal: false, vertical: true)
 
             Divider()
 
@@ -133,7 +140,8 @@ struct AgentSettings: View {
 
             HStack {
                 Text("可执行文件").frame(width: 76, alignment: .leading)
-                TextField("留空自动查找 \(provider.command)", text: $draft.active.executablePath)
+                TextField(provider == .custom ? "绝对路径或以 ~/ 开头的路径" : "留空自动查找 \(provider.command)",
+                          text: $draft.active.executablePath)
                     .font(.body.monospaced())
                 Button("选择…") { chooseExecutable() }
             }
@@ -143,6 +151,9 @@ struct AgentSettings: View {
                     Circle().fill(.green).frame(width: 7, height: 7)
                     Text("已找到：" + url.path).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(Color.muted).help(url.path)
+                } else if provider == .custom {
+                    Text(active.trimmedExecutablePath.isEmpty ? "尚未配置，首次翻译前请先选择程序。" : "文件不存在或没有执行权限。")
+                        .foregroundStyle(active.trimmedExecutablePath.isEmpty ? Color.muted : Color.persimmon)
                 } else {
                     Circle().fill(Color.persimmon).frame(width: 7, height: 7)
                     Text("未找到 \(provider.command)，请先安装或在上方指定可执行文件路径。")
@@ -153,7 +164,7 @@ struct AgentSettings: View {
 
             HStack {
                 Text("额外参数").frame(width: 76, alignment: .leading)
-                TextField(provider.flagsPlaceholder, text: $draft.active.flags)
+                TextField("可选", text: $draft.active.flags)
                     .font(.body.monospaced())
             }
             Text(provider.flagsHelp)
@@ -170,7 +181,8 @@ struct AgentSettings: View {
                 Button("取消") { reader.sheet = nil }.keyboardShortcut(.cancelAction)
                 Button("保存") { reader.saveSettings(draft) }
                     .buttonStyle(ActionStyle(primary: true))
-                    .disabled(argv == nil || issue != nil || loading)
+                    .disabled(argv == nil || issue != nil || loading ||
+                              (provider == .custom && !active.trimmedExecutablePath.isEmpty && resolvedBinary == nil))
             }
         }
         .padding(26).frame(width: 640)
@@ -244,7 +256,9 @@ struct AgentSettings: View {
             $0 == "--model" || $0.hasPrefix("--model=") || $0 == "--effort" || $0.hasPrefix("--effort=") || $0 == "-m"
         }
         return VStack(alignment: .leading, spacing: 6) {
-            if let argv {
+            if provider == .custom && active.trimmedExecutablePath.isEmpty {
+                Text(provider.cloudNotice).foregroundStyle(Color.muted)
+            } else if let argv {
                 let binary = active.trimmedExecutablePath.isEmpty ? provider.command : active.trimmedExecutablePath
                 let displayArgs = argv.map { arg in
                     if arg.isEmpty { return "\"\"" }
@@ -253,7 +267,7 @@ struct AgentSettings: View {
                 let displayBin = binary.contains(where: \.isWhitespace) ? "\"\(binary)\"" : binary
                 Text(([displayBin] + displayArgs).joined(separator: " "))
                 Text(sessionSummary).foregroundStyle(Color.persimmon)
-            } else if hasModelOrEffortFlag {
+            } else if provider != .custom && hasModelOrEffortFlag {
                 Text("模型 ID 与思考档位请在上方设置，不要写在额外参数中。")
                     .foregroundStyle(Color.persimmon)
             } else {
@@ -269,6 +283,8 @@ struct AgentSettings: View {
     private var sessionSummary: String {
         let model = active.trimmedModelID
         switch provider {
+        case .custom:
+            return provider.cloudNotice
         case .agy:
             return "ACP  →  " + (model.isEmpty ? "默认模型  ·  默认档位" : model)
         case .codex:

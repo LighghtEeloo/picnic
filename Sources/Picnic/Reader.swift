@@ -55,6 +55,7 @@ final class Reader {
         var title: String { self == .chooseImage ? "继续翻译下一页…" : "继续翻译下一页" }
     }
     enum SpaceAction: String {
+        case configure = "设置翻译服务"
         case preview = "送译预览"
         case confirm = "确认送译"
         case send = "直接送译"
@@ -210,12 +211,19 @@ final class Reader {
         return savedRegion == nil ? .reframe : .resumeCamera
     }
 
+    private var needsCommand: Bool {
+        settings.provider == .custom && settings.active.trimmedExecutablePath.isEmpty
+    }
+
     // The footer and the keyboard use the same decision. A page never falls
     // through to translation just because a speech request has stopped.
     var spaceAction: SpaceAction? {
         guard idle else { return nil }
         if pending != nil { return .confirm }
-        if framing { return confirmed ? .send : .preview }
+        if framing {
+            if needsCommand { return .configure }
+            return confirmed ? .send : .preview
+        }
         guard readingPageVisible, !previous, failure == nil else { return nil }
         if nextPage != nil && silent { return .nextPage }
         return readingSpaceAction
@@ -223,6 +231,7 @@ final class Reader {
 
     var translationTitle: String {
         if pending != nil { return "确认并送译" }
+        if needsCommand { return "设置翻译服务…" }
         if shot == nil { return "翻译选区" }
         return failure == nil ? "重译本页" : "重试本页"
     }
@@ -371,6 +380,10 @@ final class Reader {
 
     func translate() {
         guard canTranslate else { return }
+        if settings.provider == .custom && settings.resolvedExecutable() == nil {
+            sheet = .settings
+            return
+        }
         speech.stop()
         immersive = false
         guard let crop = shot ?? frame.flatMap({ Frame.crop($0, to: selection) }) else {

@@ -100,8 +100,19 @@ final class ProcessStream {
         try? input.close()
     }
 
-    /// Reads the next newline-delimited JSON object from stdout.
     func receiveJSON() async throws -> JSONObject {
+        while let raw = try await receiveLine(limit: 32 * 1024 * 1024) {
+            if raw.allSatisfy({ [9, 13, 32].contains($0) }) { continue }
+            guard let object = try? JSONSerialization.jsonObject(with: raw) as? JSONObject else {
+                throw TranslationError.protocolError
+            }
+            return object
+        }
+        throw await classifyEOF()
+    }
+
+    /// Return the last record even when the process exits without a trailing newline.
+    func receiveLine(limit: Int) async throws -> Data? {
         var bytes = [UInt8](repeating: 0, count: 65536)
         var scanned = 0
         while true {
@@ -109,28 +120,33 @@ final class ProcessStream {
             drainStderr()
             if let end = buffer[(buffer.startIndex + scanned)...].firstIndex(of: 10) {
                 let raw = buffer[..<end]
+                guard raw.count <= limit else { throw TranslationError.protocolError }
                 buffer.removeSubrange(...end)
-                scanned = 0
-                if raw.allSatisfy({ [9, 13, 32].contains($0) }) { continue }
-                guard let object = try? JSONSerialization.jsonObject(with: raw) as? JSONObject else {
-                    throw TranslationError.protocolError
-                }
-                return object
+                return raw
             }
             scanned = buffer.count
-            guard scanned < 32 * 1024 * 1024 else { throw TranslationError.protocolError }
+            guard scanned <= limit else { throw TranslationError.protocolError }
             let count = Darwin.read(output.fileDescriptor, &bytes, bytes.count)
             if count > 0 { buffer.append(contentsOf: bytes.prefix(count)) }
-            else if count < 0 && (errno == EAGAIN || errno == EINTR) { try await Task.sleep(for: .milliseconds(15)) }
-            else {
-                // Flush any trailing unterminated JSON line before reporting EOF.
-                if !buffer.isEmpty && !buffer.allSatisfy({ [9, 13, 32].contains($0) }),
-                   let object = try? JSONSerialization.jsonObject(with: buffer) as? JSONObject {
-                    buffer.removeAll()
-                    return object
-                }
-                throw await classifyEOF()
-            }
+            else if count == 0 {
+                defer { buffer.removeAll() }
+                return buffer.isEmpty ? nil : buffer
+            } else if errno == EAGAIN || errno == EINTR { try await Task.sleep(for: .milliseconds(15)) }
+            else { throw await classifyEOF() }
+        }
+    }
+
+    /// A custom command can fail after writing valid records or closing stdout.
+    func requireSuccessfulExit() async throws {
+        while process.isRunning {
+            try check()
+            drainStderr()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check()
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+            drainStderr()
+            throw Self.classifyError(String(decoding: stderrBuffer, as: UTF8.self))
         }
     }
 
@@ -166,7 +182,8 @@ final class ProcessStream {
     @discardableResult
     private func drainStderr() -> Bool {
         var chunk = [UInt8](repeating: 0, count: 4096)
-        while stderrBuffer.count < 16384 {
+        // Bound both retained diagnostics and work per poll, but keep draining a verbose process.
+        for _ in 0..<16 {
             let count = Darwin.read(stderr.fileDescriptor, &chunk, chunk.count)
             if count > 0 {
                 let allowed = min(count, 16384 - stderrBuffer.count)
@@ -177,7 +194,7 @@ final class ProcessStream {
                 return !(errno == EAGAIN || errno == EINTR)
             }
         }
-        return true
+        return false
     }
 
     static func classifyError(_ value: Any) -> TranslationError {

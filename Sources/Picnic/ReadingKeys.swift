@@ -42,7 +42,7 @@ extension Reader {
         guard let action = spaceAction else { return false }
         return performOnce(from: event) {
             switch action {
-            case .preview, .confirm, .send: performTranslation()
+            case .configure, .preview, .confirm, .send: performTranslation()
             case .readFromStart: togglePageReading(fromStart: true)
             case .readFromFocus, .joinReading, .repeatFocus, .pause, .resume: togglePageReading()
             case .readFromNext: advancePageReading()

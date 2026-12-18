@@ -38,6 +38,7 @@ public enum ModelIssue: Equatable, Sendable {
 }
 
 public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identifiable {
+    case custom
     case agy
     case codex
     case claude
@@ -46,6 +47,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
 
     public var displayName: String {
         switch self {
+        case .custom: "自定义命令"
         case .agy: "Antigravity"
         case .codex: "Codex"
         case .claude: "Claude Code"
@@ -54,6 +56,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
 
     public var shortName: String {
         switch self {
+        case .custom: displayName
         case .agy: "agy"
         case .codex: "Codex"
         case .claude: "Claude"
@@ -64,6 +67,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
 
     public var protocolLabel: String {
         switch self {
+        case .custom: "标准输入输出  /  JSONL"
         case .agy: "Antigravity CLI  /  ACP"
         case .codex: "Codex CLI  /  App Server"
         case .claude: "Claude Code  /  Stream JSON"
@@ -71,11 +75,12 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     }
 
     public var supportsModelCatalog: Bool {
-        self != .claude
+        self == .agy || self == .codex
     }
 
     public var effortLevels: [String] {
         switch self {
+        case .custom: []
         case .agy: ["low", "medium", "high", "xhigh"]
         case .codex: ["low", "medium", "high", "xhigh"]
         case .claude: ["low", "medium", "high", "xhigh", "max"]
@@ -84,7 +89,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
 
     /// Codex and Claude Code can leave the level to the account for any model. agy carries the level in the
     /// model ID, so a listed family needs one of its levels and only the account default leaves both to the session.
-    public var levelHasDefault: Bool { self != .agy }
+    public var levelHasDefault: Bool { self == .codex || self == .claude }
 
     private var accountDefault: ModelChoice {
         ModelChoice(id: "", label: "账号默认", efforts: levelHasDefault ? effortLevels : [])
@@ -95,6 +100,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     /// fold into one family, and levels outside `effortLevels` are dropped because the command line would reject them.
     public func choices(from catalog: [ModelOption]) -> [ModelChoice] {
         switch self {
+        case .custom: return []
         case .agy:
             let split = catalog.map { ProviderConfig(modelID: $0.id) }.map { ($0.agyFamily, $0.agyEffort) }
             let families = split.map(\.0).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
@@ -116,41 +122,36 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     /// Levels the effort control offers, led by the account default (`""`) where the provider has one
     /// or the model has no levels. A custom ID (`nil`) offers every level the provider accepts.
     public func effortOptions(for choice: ModelChoice?) -> [String] {
+        guard self != .custom else { return [] }
         let levels = choice?.efforts ?? effortLevels
         return levelHasDefault || levels.isEmpty ? [""] + levels : levels
     }
 
-    /// Short name of an agy model family, such as `Neon` for `gemini-4-neon`.
+    /// Short name of an agy model family.
     public static func agyFamilyName(_ family: String) -> String {
         family.replacingOccurrences(of: "gemini-4-", with: "").capitalized
     }
 
     public var modelPlaceholder: String {
         switch self {
-        case .agy: "完整 ID，例如 gemini-4-neon-low"
-        case .codex: "完整模型 ID"
-        case .claude: "别名或完整模型 ID，例如 sonnet"
+        case .custom: ""
+        case .agy, .codex: "完整模型 ID"
+        case .claude: "别名或完整模型 ID"
         }
     }
 
     public var modelHelp: String {
         switch self {
+        case .custom: "模型与档位由命令决定。"
         case .agy: "「账号默认」沿用 agy 会话的默认模型与档位；其他模型请点 ↻ 读取，或选「自定义」填写。模型和档位由 ACP 会话设置，不会自动换档；读取可用模型只建空会话，不发送书页。"
         case .codex: "「账号默认」沿用 Codex 的默认模型与档位；其他模型请点 ↻ 读取，或选「自定义」填写。经 codex app-server 逐句流式返回，禁用工具与联网搜索。"
         case .claude: "「账号默认」沿用 Claude Code 的默认模型与档位，其他模型请选「自定义」填写别名或完整 ID。禁用所有内置工具、MCP 与会话保存。"
         }
     }
 
-    public var flagsPlaceholder: String {
-        switch self {
-        case .agy: "可选，例如 --process-per-session"
-        case .codex: "可选，例如 --strict-config"
-        case .claude: "可选，例如 --max-budget-usd 0.5"
-        }
-    }
-
     public var flagsHelp: String {
         switch self {
+        case .custom: "用空格分隔参数，不解析引号或 shell 语法。参数会保存在本机，请勿填写密钥。"
         case .agy: "空格分隔。支持 --agent 名称（指定 Agent）、--process-per-session（独立进程）和 --stdio。隔离、权限和日志选项固定，不执行 shell。"
         case .codex: "空格分隔。支持 --enable 特性、--disable 特性 和 --strict-config。模型与档位通过 App Server 会话设置，不执行 shell。"
         case .claude: "空格分隔。支持 --safe-mode（忽略用户自定义配置）和 --max-budget-usd 金额。工具禁用、MCP 隔离与无落盘选项固定，不执行 shell。"
@@ -159,6 +160,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
 
     public var cloudNotice: String {
         switch self {
+        case .custom: "请仅使用可信的命令。程序可访问本机文件和网络，可能上传书页或产生费用。"
         case .agy: "Antigravity 可能在云端处理、保留会话并消耗额度。停止请求不一定停止计费。"
         case .codex: "Codex 可能经由 OpenAI 云端处理并消耗额度。停止请求不一定停止计费。"
         case .claude: "Claude Code 可能经由 Anthropic 云端处理并消耗额度。停止请求不一定停止计费。"
@@ -221,28 +223,32 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     public static let agyLevels = TranslationProvider.agy.effortLevels
 
     public var provider: TranslationProvider
+    public var custom: ProviderConfig
     public var agy: ProviderConfig
     public var codex: ProviderConfig
     public var claude: ProviderConfig
 
-    public init(provider: TranslationProvider = .agy,
+    public init(provider: TranslationProvider = .custom,
+                custom: ProviderConfig = .init(),
                 agy: ProviderConfig = .init(),
                 codex: ProviderConfig = .init(),
                 claude: ProviderConfig = .init()) {
         self.provider = provider
+        self.custom = custom
         self.agy = agy
         self.codex = codex
         self.claude = claude
     }
 
     private enum CodingKeys: String, CodingKey {
-        case provider, agy, codex, claude
+        case provider, custom, agy, codex, claude
     }
 
     public init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let rawProvider = try fields.decodeIfPresent(String.self, forKey: .provider)
-        provider = rawProvider.flatMap(TranslationProvider.init(rawValue:)) ?? .agy
+        provider = rawProvider.flatMap(TranslationProvider.init(rawValue:)) ?? .custom
+        custom = try fields.decodeIfPresent(ProviderConfig.self, forKey: .custom) ?? .init()
         agy = try fields.decodeIfPresent(ProviderConfig.self, forKey: .agy) ?? .init()
         codex = try fields.decodeIfPresent(ProviderConfig.self, forKey: .codex) ?? .init()
         claude = try fields.decodeIfPresent(ProviderConfig.self, forKey: .claude) ?? .init()
@@ -251,6 +257,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     public subscript(_ provider: TranslationProvider) -> ProviderConfig {
         get {
             switch provider {
+            case .custom: custom
             case .agy: agy
             case .codex: codex
             case .claude: claude
@@ -258,6 +265,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         }
         set {
             switch provider {
+            case .custom: custom = newValue
             case .agy: agy = newValue
             case .codex: codex = newValue
             case .claude: claude = newValue
@@ -283,8 +291,10 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     /// first offered level: the account default, or for agy the lowest level, never a pricier one.
     public mutating func pick(_ choice: ModelChoice) {
         let options = provider.effortOptions(for: choice)
+        guard !options.isEmpty else { return }
         let effort = options.contains(pickedEffort) ? pickedEffort : options[0]
         switch provider {
+        case .custom: return
         case .agy:
             active.modelID = effort.isEmpty ? choice.id : choice.id + "-" + effort
         case .codex, .claude:
@@ -295,6 +305,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
 
     public mutating func pick(effort: String) {
         switch provider {
+        case .custom: return
         case .agy: active.modelID = effort.isEmpty ? active.agyFamily : active.agyFamily + "-" + effort
         case .codex, .claude: active.effort = effort
         }
@@ -314,7 +325,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
             let timeoutSeconds: Int?
         }
         guard let legacy = try? JSONDecoder().decode(LegacyAgy.self, from: data) else { return nil }
-        var settings = TranslationSettings()
+        var settings = TranslationSettings(provider: .agy)
         if let modelID = legacy.modelID { settings.agy.modelID = modelID }
         if let flags = legacy.flags { settings.agy.flags = flags }
         if let timeout = legacy.timeoutSeconds { settings.agy.timeoutSeconds = timeout }
@@ -325,6 +336,8 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     public var label: String {
         let config = active
         switch provider {
+        case .custom:
+            return provider.displayName
         case .agy:
             guard !config.trimmedModelID.isEmpty else { return "agy · 默认" }
             let name = TranslationProvider.agyFamilyName(config.agyFamily)
@@ -352,6 +365,8 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         let model = config.trimmedModelID
         var parts = [provider.displayName]
         switch provider {
+        case .custom:
+            parts.append(config.trimmedExecutablePath.isEmpty ? "未配置" : config.trimmedExecutablePath)
         case .agy:
             parts.append(model.isEmpty ? "默认模型" : model)
         case .codex, .claude:
@@ -368,12 +383,12 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     }
 
     public func resolvedExecutable(home: String = NSHomeDirectory(), searchDirectories: [String]? = nil) -> URL? {
-        CLIExecutable.resolve(command: provider.command, customPath: active.executablePath,
-                              home: home, searchDirectories: searchDirectories)
+        if provider == .custom && active.trimmedExecutablePath.isEmpty { return nil }
+        return CLIExecutable.resolve(command: provider.command, customPath: active.executablePath,
+                                     home: home, searchDirectories: searchDirectories)
     }
 
-    /// Only settings compatible with isolated, non-interactive CLI invocations.
-    /// Pass argv directly to Process. Never parse shell syntax or accept arbitrary paths, logs or credentials.
+    /// Pass argv directly to Process. Only the three built-in protocols impose provider-specific flag lists.
     public func arguments(for target: TranslationProvider? = nil) throws -> [String] {
         let selected = target ?? provider
         let config = self[selected]
@@ -385,6 +400,11 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         let model = config.trimmedModelID
         let effort = config.effort
         switch selected {
+        case .custom:
+            guard model.isEmpty, effort.isEmpty,
+                  !config.flags.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            else { throw TranslationError.parameters }
+            return config.flags.split(whereSeparator: \.isWhitespace).map(String.init)
         case .agy:
             guard model.isEmpty || Self.isIdentifier(model), effort.isEmpty else { throw TranslationError.parameters }
             return try Self.agyArguments(flags: config.flags)

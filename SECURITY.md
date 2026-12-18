@@ -12,6 +12,7 @@ Please include:
 
 ## Security Model Summary
 
-- Camera preview stays local; images are sent to the selected local CLI (`agy`, `codex`, or `claude`) only after explicit user confirmation.
-- Each translation runs in an isolated `0700` temporary directory without shell invocation, with provider-specific tool, MCP, file, terminal, and permission requests disabled or rejected.
+- Camera preview stays local; images are sent to the selected local command only after explicit user confirmation.
+- Picnic launches each command directly in a fresh `0700` working directory. Built-in integrations disable or reject tool, MCP, file, terminal, and permission requests.
+- Choose only trusted custom commands. They run with your user permissions and can access files, use the network, and retain images. Arguments are stored in preferences and should never contain secrets.
 - Optional VOICEVOX engine downloads are pinned to exact release filenames, byte sizes, and SHA-256 digests before extraction.

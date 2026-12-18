@@ -197,6 +197,7 @@ struct PageTests {
         let translator = SampleTranslator(lines: lines)
         let speech = SimulatedSpeech()
         let reader = Reader(defaults: defaults, camera: camera, store: store, speechEngine: speech) { _, _ in translator }
+        reader.saveSettings(TranslationSettings(provider: .agy))
         reader.visibleKinds = [.dialogue]
         await reader.connect()
         camera.output?(Example.image, 0)
@@ -304,6 +305,7 @@ struct PageTests {
         let speech = SimulatedSpeech()
         let reader = Reader(defaults: defaults, camera: camera, store: PageStore(directory: directory),
                             speechEngine: speech) { _, _ in translator }
+        reader.saveSettings(TranslationSettings(provider: .agy))
         let n = try readingKey(kVK_ANSI_N)
         #expect(!reader.handleReadingKey(n))
         await reader.connect()
@@ -432,6 +434,7 @@ struct PageTests {
         let reader = Reader(defaults: defaults, store: PageStore(directory: directory.appending(path: "pages"))) {
             _, _ in translator
         }
+        reader.saveSettings(TranslationSettings(provider: .agy))
         await reader.openPhoto(image)
         #expect(reader.nextPage == nil)
         reader.translate()
@@ -481,6 +484,7 @@ struct PageTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let reader = Reader(defaults: defaults, camera: camera, store: store) { _, _ in translator }
+        reader.saveSettings(TranslationSettings(provider: .agy))
         await reader.connect()
         camera.output?(Example.image, 0)
         for _ in 0..<100 where reader.frame == nil { await Task.yield() }

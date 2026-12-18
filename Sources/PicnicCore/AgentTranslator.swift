@@ -40,13 +40,15 @@ public struct AgentTranslator: Translator {
         case .codex:
             return try await CodexTranslator(executable: resolvedExecutable, timeout: resolvedTimeout,
                                              settings: settings, readingOrder: readingOrder).availableModels()
-        case .claude:
+        case .custom, .claude:
             throw TranslationError.incompatible
         }
     }
 
     public func translate(png: Data, region: Region, onLine: @Sendable (Line) async -> Void) async throws -> Page {
         switch settings.provider {
+        case .custom:
+            return try await translateWithCommand(png: png, region: region, onLine: onLine)
         case .agy:
             return try await AgyTranslator(executable: resolvedExecutable, timeout: resolvedTimeout,
                                            settings: settings, readingOrder: readingOrder)
@@ -59,6 +61,27 @@ public struct AgentTranslator: Translator {
             return try await ClaudeTranslator(executable: resolvedExecutable, timeout: resolvedTimeout,
                                               settings: settings, readingOrder: readingOrder)
                 .translate(png: png, region: region, onLine: onLine)
+        }
+    }
+
+    private func translateWithCommand(png: Data, region: Region,
+                                      onLine: @Sendable (Line) async -> Void) async throws -> Page {
+        let arguments = try settings.arguments()
+        guard let executable = resolvedExecutable else { throw TranslationError.launch }
+        return try await ProcessStream.withIsolatedDirectory { directory in
+            let stream = try ProcessStream(executable, arguments: arguments, cwd: directory, timeout: resolvedTimeout)
+            defer { stream.close() }
+            try await stream.send(["pngBase64": png.base64EncodedString(), "prompt": region.instruction(order: readingOrder)])
+            stream.closeInput()
+
+            var decoder = LineDecoder(region: region)
+            while let record = try await stream.receiveLine(limit: 65536) {
+                var line: Line?
+                try decoder.consume(record) { line = $0 }
+                if let line { await onLine(line) }
+            }
+            try await stream.requireSuccessfulExit()
+            return try decoder.finish { _ in }
         }
     }
 }

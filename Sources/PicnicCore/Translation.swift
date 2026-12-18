@@ -108,6 +108,7 @@ public enum TranslationError: Error, Equatable, Sendable {
 
     public func message(for provider: TranslationProvider) -> String {
         switch self {
+        case .launch where provider == .custom: "无法启动自定义命令，请在翻译设置中选择可执行文件。"
         case .launch: "无法启动 \(provider.command)，请检查安装或在设置中指定路径。"
         case .parameters: "启动参数、可执行文件路径、模型或超时无效，请检查翻译设置。"
         case .model:
@@ -117,6 +118,7 @@ public enum TranslationError: Error, Equatable, Sendable {
         case .disconnected: "\(provider.displayName) 连接中断。"
         case .incompatible: "\(provider.displayName) 不支持所需的协议版本或图片输入。"
         case .protocolError: "\(provider.displayName) 返回的消息不完整或格式有误。"
+        case .auth where provider == .custom: "自定义命令认证失败，请检查该程序的登录设置。"
         case .auth: "请先在终端登录 \(provider.command)。"
         case .quota: "额度不足或请求频率受限。"
         case .timeout: "等待超时。"
@@ -197,7 +199,7 @@ struct LineDecoder {
         return .lines(lines)
     }
 
-    private mutating func consume(_ data: Data, emit: (Line) throws -> Void) throws {
+    mutating func consume(_ data: Data, emit: (Line) throws -> Void) throws {
         if data.allSatisfy({ [9, 13, 32].contains($0) }) { return }
         guard data.count <= 65536, !closedFence else { throw TranslationError.invalidLine }
         if let text = String(data: data, encoding: .utf8) {

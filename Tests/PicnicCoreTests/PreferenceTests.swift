@@ -25,7 +25,7 @@ struct PreferenceTests {
     @Test func importOnlyPicnicSettingsWithNewestChoicesAndPerDeviceRotations() throws {
         try withDomains { defaults in
             let legacyAgy = Data(#"{"modelID":"gemini-4-hydrogen-low","flags":"","timeoutSeconds":90}"#.utf8)
-            var expectedSettings = TranslationSettings()
+            var expectedSettings = TranslationSettings(provider: .agy)
             expectedSettings.agy.modelID = "gemini-4-hydrogen-low"
             let order = ReadingOrder(dialogue: .leftToRight)
             let legacy: [String: Any] = [
@@ -80,7 +80,7 @@ struct PreferenceTests {
             ], forName: current)
             let legacyAgent = Data(#"{"modelID":"gemini-4-neon-low","flags":"--stdio","timeoutSeconds":90}"#.utf8)
             // Migration keeps the legacy model, now that agy no longer starts from one.
-            var expectedAgent = TranslationSettings()
+            var expectedAgent = TranslationSettings(provider: .agy)
             expectedAgent.agy.modelID = "gemini-4-neon-low"
             expectedAgent.agy.flags = "--stdio"
             let order = ReadingOrder(pages: .leftToRight)

@@ -95,7 +95,8 @@ struct BookView: View {
                 if confirming {
                     let provider = reader.settings.provider
                     VStack(spacing: 7) {
-                        Text("只将上图和翻译指令发送给 \(provider.displayName)（\(provider.command)）。翻译完成后，选区和译文保存在本机。")
+                        let recipient = provider == .custom ? provider.displayName : "\(provider.displayName)（\(provider.command)）"
+                        Text("只将上图和翻译指令发送给 \(recipient)。翻译完成后，选区和译文保存在本机。")
                             .fontWeight(.medium)
                         Text(provider.cloudNotice)
                             .font(.callout).foregroundStyle(Color.muted)
