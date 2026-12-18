@@ -20,6 +20,34 @@ private let second = #"{"order":2,"side":"左页","kind":"音效","ja":"□","zh
     #expect(lines.last?.kind == .sound)
 }
 
+@Test func fencedRecordsAndRejections() throws {
+    var fenced = LineDecoder(region: .spread)
+    var lines: [Line] = []
+    try fenced.append("```json\n" + first + "\n" + second + "\n```\n") { lines.append($0) }
+    #expect(try fenced.finish { lines.append($0) } == .lines(lines))
+    #expect(lines.count == 2)
+
+    var fencedSilent = LineDecoder(region: .spread)
+    try fencedSilent.append("```\n" + #"{"silent":true}"# + "\n```") { _ in Issue.record("Unexpected line") }
+    #expect(try fencedSilent.finish { _ in } == .silent)
+
+    var emptyFence = LineDecoder(region: .spread)
+    try emptyFence.append("```jsonl\n```") { _ in }
+    #expect(throws: TranslationError.incomplete) { try emptyFence.finish { _ in } }
+
+    for bad in [
+        "```json\n" + first + "\n```\n" + second,
+        first + "\n```json\n" + second,
+        "```python\n" + first + "\n```"
+    ] {
+        var parser = LineDecoder(region: .spread)
+        #expect(throws: TranslationError.invalidLine) {
+            try parser.append(bad) { _ in }
+            _ = try parser.finish { _ in }
+        }
+    }
+}
+
 @Test func silentRequiresExplicitRecord() throws {
     var parser = LineDecoder(region: .spread)
     #expect(throws: TranslationError.incomplete) { try parser.finish { _ in } }
@@ -71,19 +99,32 @@ printf '%s\\n' '{"method":"session/update","params":{"sessionId":"stale","update
 printf '%s\\n' '{"method":"session/update","params":{"sessionId":"ok","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":\(String(decoding: try! JSONEncoder().encode(first + "\n"), as: UTF8.self))}}}}'
 """
 
-private func mock(_ body: String, settings: AgySettings = .init(), timeout: Duration = .seconds(3),
-                  onLine: @Sendable (Line) async -> Void = { _ in }) async throws -> Page {
+private func withMockScript<T>(_ body: String, run: (URL) async throws -> T) async throws -> T {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try ("#!/bin/sh\n" + body + "\n").write(to: url, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: url) }
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
-    return try await AgyTranslator(executable: url, timeout: timeout, settings: settings)
-        .translate(png: Data([1,2,3]), region: .spread, onLine: onLine)
+    return try await run(url)
+}
+
+private func mock(_ body: String, settings: TranslationSettings = .init(), timeout: Duration = .seconds(3),
+                  onLine: @Sendable (Line) async -> Void = { _ in }) async throws -> Page {
+    try await withMockScript(body) { url in
+        try await AgentTranslator(executable: url, timeout: timeout, settings: settings)
+            .translate(png: Data([1, 2, 3]), region: .spread, onLine: onLine)
+    }
+}
+
+private func mockModels(_ body: String, settings: TranslationSettings = .init(),
+                        timeout: Duration = .seconds(3)) async throws -> [ModelOption] {
+    try await withMockScript(body) { url in
+        try await AgentTranslator(executable: url, timeout: timeout, settings: settings).availableModels()
+    }
 }
 
 @Test func agentStream() async throws {
     let page = try await mock(initialize + "\n" + update + "\necho '{\"id\":5,\"result\":{\"stopReason\":\"end_turn\"}}'")
-    #expect(page == .lines([Line(1,.right,"右上","海だ","是海")]))
+    #expect(page == .lines([Line(1, .right, "右上", "海だ", "是海")]))
 }
 
 @Test func errorsAndPermissions() async {
@@ -116,8 +157,13 @@ private func mock(_ body: String, settings: AgySettings = .init(), timeout: Dura
 @Test(.enabled(if: ProcessInfo.processInfo.environment["PICNIC_TEST_SAMPLE"] == "1"))
 func liveSample() async throws {
     let png = try #require(await Frame.png(Example.image))
+    var settings = TranslationSettings()
+    if let raw = ProcessInfo.processInfo.environment["PICNIC_TEST_PROVIDER"],
+       let provider = TranslationProvider(rawValue: raw) {
+        settings.provider = provider
+    }
     let start = ContinuousClock.now
-    let page = try await AgyTranslator().translate(png: png, region: .spread) { line in
+    let page = try await AgentTranslator(settings: settings).translate(png: png, region: .spread) { line in
         print("sample #\(line.order) \(line.side.rawValue) \(start.duration(to: .now))")
     }
     print("sample end \(start.duration(to: .now))")
@@ -150,18 +196,126 @@ func liveSample() async throws {
     }
 }
 
-@Test func commandLine() throws {
-    var settings = AgySettings()
-    #expect(settings.modelID == "gemini-4-neon-low")
-    settings.flags = "--stdio --agent=reader-1 --process-per-session"
-    let args = try settings.arguments()
-    #expect(args.suffix(4) == ["--stdio","--agent","reader-1","--process-per-session"])
-    #expect(args.contains("--sandbox") && args.contains("--include-default-customizations=false"))
+@Test func commandLineValidationAcrossProviders() throws {
+    // Antigravity (agy)
+    var settings = TranslationSettings()
+    #expect(settings.provider == .agy && settings.agy.modelID == "gemini-4-neon-low")
+    settings.agy.flags = "--stdio --agent=reader-1 --process-per-session"
+    let agyArgs = try settings.arguments()
+    #expect(agyArgs.suffix(4) == ["--stdio", "--agent", "reader-1", "--process-per-session"])
+    #expect(agyArgs.contains("--sandbox") && agyArgs.contains("--include-default-customizations=false"))
     for flags in ["--sandbox=false", "--log-file test", "--add-dir .", "--agent", "--agent bad;cmd",
                   "--model carbon", "--dangerously-skip-permissions", "--stdio --stdio", "--agent --agent"] {
-        settings.flags = flags
+        settings.agy.flags = flags
+        #expect(throws: TranslationError.parameters) { try settings.arguments(for: .agy) }
+    }
+    settings.agy.flags = ""
+    settings.agy.effort = "high"
+    #expect(throws: TranslationError.parameters) { try settings.arguments(for: .agy) }
+
+    // Gemini CLI
+    settings.provider = .gemini
+    #expect(try settings.arguments() == ["--acp", "--no-telemetry"])
+    settings.gemini.modelID = "gemini-2.5-pro"
+    settings.gemini.flags = "--experimental-acp --sandbox"
+    #expect(try settings.arguments() == ["--experimental-acp", "--no-telemetry", "--model", "gemini-2.5-pro", "--sandbox"])
+    for bad in ["--model gemini-2.5-flash", "-m flash", "--yolo", "--approval-mode auto", "--sandbox --sandbox"] {
+        settings.gemini.flags = bad
         #expect(throws: TranslationError.parameters) { try settings.arguments() }
     }
+
+    // Codex
+    settings.provider = .codex
+    #expect(try settings.arguments() == ["app-server", "--listen", "stdio://", "-c", "analytics.enabled=false"])
+    settings.codex.modelID = "gpt-5.4"
+    settings.codex.effort = "xhigh"
+    settings.codex.flags = "--enable fast_mode --disable web_search --strict-config"
+    #expect(try settings.arguments() == [
+        "app-server", "--listen", "stdio://", "-c", "analytics.enabled=false",
+        "--enable", "fast_mode", "--disable", "web_search", "--strict-config"
+    ])
+    settings.codex.effort = "max"
+    #expect(throws: TranslationError.parameters) { try settings.arguments() }
+    settings.codex.effort = "low"
+    for bad in ["--model gpt-5.4", "-c sandbox=danger", "--dangerously-bypass-approvals-and-sandbox",
+                "--strict-config --strict-config", "--enable a --enable a", "--enable bad;sh"] {
+        settings.codex.flags = bad
+        #expect(throws: TranslationError.parameters) { try settings.arguments() }
+    }
+
+    // Claude Code
+    settings.provider = .claude
+    let claudeDefault = try settings.arguments()
+    #expect(claudeDefault.contains("--tools") && claudeDefault.contains("") && claudeDefault.contains("--strict-mcp-config"))
+    #expect(!claudeDefault.contains("--model") && !claudeDefault.contains("--effort"))
+    settings.claude.modelID = "sonnet"
+    settings.claude.effort = "max"
+    settings.claude.flags = "--safe-mode --max-budget-usd 0.50"
+    let claudeConfigured = try settings.arguments()
+    #expect(claudeConfigured.suffix(7) == ["--model", "sonnet", "--effort", "max", "--safe-mode", "--max-budget-usd", "0.50"])
+    for bad in ["--model opus", "--effort low", "--tools Bash", "--mcp-config a.json", "--bare",
+                "--dangerously-skip-permissions", "--max-budget-usd 0", "--max-budget-usd -1",
+                "--max-budget-usd abc", "--safe-mode --safe-mode"] {
+        settings.claude.flags = bad
+        #expect(throws: TranslationError.parameters) { try settings.arguments() }
+    }
+
+    // Custom executable path validation
+    settings.claude.flags = ""
+    for valid in ["", "/opt/homebrew/bin/claude", "~/bin/my claude"] {
+        settings.claude.executablePath = valid
+        _ = try settings.arguments()
+    }
+    for invalid in ["claude", "./claude", "/opt/../bin/claude", "~/../claude", "/bin/claude\n"] {
+        settings.claude.executablePath = invalid
+        #expect(throws: TranslationError.parameters) { try settings.arguments() }
+    }
+}
+
+@Test func executableDiscoveryAndEnvironment() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let home = root.appendingPathComponent("home")
+    let localBin = home.appendingPathComponent(".local/bin")
+    let nvmOld = home.appendingPathComponent(".nvm/versions/node/v20.11.0/bin")
+    let nvmNew = home.appendingPathComponent(".nvm/versions/node/v22.14.0/bin")
+    let customDir = root.appendingPathComponent("custom")
+    for dir in [localBin, nvmOld, nvmNew, customDir] {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    // Directory with the same name as the binary must be ignored.
+    try FileManager.default.createDirectory(at: localBin.appendingPathComponent("gemini"), withIntermediateDirectories: true)
+    // Non-executable file must be ignored.
+    let nonExec = localBin.appendingPathComponent("codex")
+    try Data("#!/bin/sh\n".utf8).write(to: nonExec)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: nonExec.path)
+
+    for file in [nvmOld.appendingPathComponent("gemini"), nvmNew.appendingPathComponent("gemini"),
+                 customDir.appendingPathComponent("claude")] {
+        try Data("#!/bin/sh\n".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+    }
+
+    let foundGemini = CLIExecutable.resolve(command: "gemini", customPath: "", home: home.path)
+    #expect(foundGemini?.path == nvmNew.appendingPathComponent("gemini").path)
+
+    let foundCustom = CLIExecutable.resolve(command: "claude",
+                                            customPath: customDir.appendingPathComponent("claude").path,
+                                            home: home.path)
+    #expect(foundCustom?.path == customDir.appendingPathComponent("claude").path)
+    #expect(CLIExecutable.resolve(command: "claude", customPath: "relative/claude", home: home.path) == nil)
+    #expect(CLIExecutable.resolve(command: "codex", customPath: "", home: home.path,
+                                  searchDirectories: [localBin.path]) == nil)
+
+    let env = CLIExecutable.childEnvironment(for: nvmNew.appendingPathComponent("gemini"),
+                                             base: ["PATH": "/usr/bin:/bin"])
+    let entries = try #require(env["PATH"]).split(separator: ":").map(String.init)
+    #expect(entries.first == nvmNew.path)
+    #expect(entries.contains("/opt/homebrew/bin") && entries.contains("/usr/local/bin"))
+    #expect(Set(entries).count == entries.count)
 }
 
 @Test func modelHandshake() async throws {
@@ -176,12 +330,187 @@ func liveSample() async throws {
     read -r photo
     case "$photo" in *image*) ;; *) exit 6;; esac
     """#
-    var settings = AgySettings()
-    settings.modelID = "gemini-4-hydrogen-medium"
+    var settings = TranslationSettings()
+    settings.agy.modelID = "gemini-4-hydrogen-medium"
     let reply = "\n" + update + "\necho '{\"id\":5,\"result\":{\"stopReason\":\"end_turn\"}}'"
     let page = try await mock(prefix + "\n" + config + reply, settings: settings)
-    #expect(page == .lines([Line(1,.right,"右上","海だ","是海")]))
+    #expect(page == .lines([Line(1, .right, "右上", "海だ", "是海")]))
     await #expect(throws: TranslationError.model) { try await mock(initialize, settings: settings) }
     let wrong = config.replacingOccurrences(of: #""currentValue":"medium""#, with: #""currentValue":"high""#)
     await #expect(throws: TranslationError.model) { try await mock(prefix + "\n" + wrong + reply, settings: settings) }
+}
+
+@Test func geminiACPStreamPreambleAndModelCheck() async throws {
+    let geminiScript = """
+    printf '%s\\n' 'Loaded cached credentials.'
+    read -r hello
+    printf '%s\\n' '{"id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}}}}'
+    read -r session
+    printf '%s\\n' '{"id":2,"result":{"sessionId":"ok","models":{"currentModelId":"gemini-2.5-pro","availableModels":[{"modelId":"gemini-2.5-pro","name":"Gemini 2.5 Pro"},{"modelId":"gemini-2.5-flash","name":"Gemini 2.5 Flash"}]}}}'
+    read -r prompt
+    \(update)
+    printf '%s\\n' '{"id":5,"result":{"stopReason":"end_turn"}}'
+    """
+    var settings = TranslationSettings(provider: .gemini)
+    // Default (empty) model works without extra model switching.
+    let defaultPage = try await mock(geminiScript, settings: settings)
+    #expect(defaultPage == .lines([Line(1, .right, "右上", "海だ", "是海")]))
+
+    // Catalog lookup stops at session/new and returns advertised models.
+    let models = try await mockModels(geminiScript, settings: settings)
+    #expect(models.map(\.id) == ["gemini-2.5-pro", "gemini-2.5-flash"])
+
+    // Matching explicit model succeeds immediately.
+    settings.gemini.modelID = "gemini-2.5-pro"
+    let matchingPage = try await mock(geminiScript, settings: settings)
+    #expect(matchingPage == .lines([Line(1, .right, "右上", "海だ", "是海")]))
+
+    // Unavailable model stops before sending image.
+    settings.gemini.modelID = "gemini-9-missing"
+    await #expect(throws: TranslationError.model) { try await mock(geminiScript, settings: settings) }
+}
+
+@Test func codexAppServerStreamCatalogAndGuardrails() async throws {
+    let encodedLine = String(decoding: try JSONEncoder().encode(first + "\n"), as: UTF8.self)
+    let codexScript = """
+    read -r initReq
+    printf '%s\\n' '{"id":1,"result":{"userAgent":"picnic/test"}}'
+    read -r initializedNotif
+    read -r nextReq
+    case "$nextReq" in
+      *"model/list"*)
+        printf '%s\\n' '{"id":2,"result":{"data":[{"id":"gpt-5.4","model":"gpt-5.4","displayName":"GPT-5.4","hidden":false,"isDefault":true,"inputModalities":["text","image"],"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Low"},{"reasoningEffort":"medium","description":"Med"},{"reasoningEffort":"high","description":"High"}]},{"id":"text-only","model":"text-only","displayName":"Text Only","hidden":false,"isDefault":false,"inputModalities":["text"],"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Low"}]},{"id":"hidden-1","model":"hidden-1","displayName":"Hidden","hidden":true,"isDefault":false,"inputModalities":["text","image"],"defaultReasoningEffort":"low","supportedReasoningEfforts":[]}],"nextCursor":null}}'
+        read -r threadReq || exit 0
+        ;;
+      *)
+        threadReq="$nextReq"
+        ;;
+    esac
+    id_thread=$(printf '%s' "$threadReq" | sed -E 's/.*"id":([0-9]+).*/\\1/')
+    printf '{"id":%s,"result":{"thread":{"id":"thr_1"},"model":"gpt-5.4","modelProvider":"openai","cwd":"/tmp","approvalPolicy":"untrusted","approvalsReviewer":"user","sandbox":{"type":"readOnly"}}}\\n' "$id_thread"
+    read -r turnReq
+    case "$turnReq" in *'"localImage"'*) ;; *) exit 7;; esac
+    case "$turnReq" in *page.png*) ;; *) exit 7;; esac
+    id_turn=$(printf '%s' "$turnReq" | sed -E 's/.*"id":([0-9]+).*/\\1/')
+    printf '{"id":%s,"result":{"turn":{"id":"turn_1","items":[],"status":"inProgress"}}}\\n' "$id_turn"
+    printf '%s\\n' '{"method":"item/agentMessage/delta","params":{"threadId":"thr_1","turnId":"turn_1","itemId":"msg_1","delta":\(encodedLine)}}'
+    printf '%s\\n' '{"method":"item/completed","params":{"threadId":"thr_1","turnId":"turn_1","item":{"id":"msg_1","type":"agentMessage","text":\(encodedLine)}}}'
+    printf '%s\\n' '{"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"turn_1","items":[],"status":"completed"}}}'
+    """
+    var settings = TranslationSettings(provider: .codex)
+
+    // Catalog filters out hidden and text-only models.
+    let catalog = try await mockModels(codexScript, settings: settings)
+    #expect(catalog.map(\.id) == ["gpt-5.4"])
+    #expect(catalog.first?.supportedEfforts == ["low", "medium", "high"])
+
+    // Default empty model streams without duplicate lines on item/completed.
+    let defaultPage = try await mock(codexScript, settings: settings)
+    #expect(defaultPage == .lines([Line(1, .right, "右上", "海だ", "是海")]))
+
+    // Explicit model + supported effort succeeds.
+    settings.codex.modelID = "gpt-5.4"
+    settings.codex.effort = "low"
+    let explicitPage = try await mock(codexScript, settings: settings)
+    #expect(explicitPage == .lines([Line(1, .right, "右上", "海だ", "是海")]))
+
+    // Unsupported effort or missing model fails before thread/start.
+    settings.codex.effort = "xhigh"
+    await #expect(throws: TranslationError.model) { try await mock(codexScript, settings: settings) }
+    settings.codex.modelID = "text-only"
+    settings.codex.effort = "low"
+    await #expect(throws: TranslationError.incompatible) { try await mock(codexScript, settings: settings) }
+    settings.codex.modelID = "gpt-99"
+    await #expect(throws: TranslationError.model) { try await mock(codexScript, settings: settings) }
+
+    // Approval requests, forbidden tool items, and typed TurnErrors are rejected cleanly.
+    settings.codex.modelID = ""
+    settings.codex.effort = ""
+    let approvalScript = """
+    read -r initReq
+    printf '%s\\n' '{"id":1,"result":{"userAgent":"picnic/test"}}'
+    read -r initializedNotif
+    read -r threadReq
+    printf '%s\\n' '{"id":2,"result":{"thread":{"id":"thr_1"},"model":"gpt-5.4"}}'
+    read -r turnReq
+    printf '%s\\n' '{"id":3,"result":{"turn":{"id":"turn_1","items":[],"status":"inProgress"}}}'
+    printf '%s\\n' '{"id":99,"method":"item/commandExecution/requestApproval","params":{"threadId":"thr_1"}}'
+    read -r reply
+    """
+    await #expect(throws: TranslationError.tool) { try await mock(approvalScript, settings: settings) }
+
+    let quotaScript = """
+    read -r initReq
+    printf '%s\\n' '{"id":1,"result":{"userAgent":"picnic/test"}}'
+    read -r initializedNotif
+    read -r threadReq
+    printf '%s\\n' '{"id":2,"result":{"thread":{"id":"thr_1"},"model":"gpt-5.4"}}'
+    read -r turnReq
+    printf '%s\\n' '{"id":3,"result":{"turn":{"id":"turn_1","items":[],"status":"inProgress"}}}'
+    printf '%s\\n' '{"method":"turn/completed","params":{"threadId":"thr_1","turn":{"id":"turn_1","items":[],"status":"failed","error":{"message":"limit","codexErrorInfo":"usageLimitExceeded"}}}}'
+    """
+    await #expect(throws: TranslationError.quota) { try await mock(quotaScript, settings: settings) }
+}
+
+@Test func claudeStreamJSONAndGuardrails() async throws {
+    let part1 = String(decoding: try JSONEncoder().encode(String(first.prefix(20))), as: UTF8.self)
+    let part2 = String(decoding: try JSONEncoder().encode(String(first.dropFirst(20)) + "\n"), as: UTF8.self)
+    let claudeScript = """
+    read -r inputMsg
+    case "$inputMsg" in *'"type":"image"'*) ;; *) exit 8;; esac
+    case "$inputMsg" in *'"media_type":"image/png"'*) ;; *) exit 8;; esac
+    case "$inputMsg" in *'"data":"AQID"'*) ;; *) exit 8;; esac
+    printf '%s\\n' '{"type":"system","subtype":"init","session_id":"s1"}'
+    printf '%s\\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":\(part1)}}}'
+    printf '%s\\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":\(part2)}}}'
+    printf '%s\\n' '{"type":"assistant","error":null,"message":{"content":[{"type":"text","text":"ignored duplicate"}]}}'
+    printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+    """
+    var settings = TranslationSettings(provider: .claude)
+    actor Collector {
+        var lines = [Line]()
+        func append(_ line: Line) { lines.append(line) }
+    }
+    let collector = Collector()
+    let page = try await mock(claudeScript, settings: settings) { await collector.append($0) }
+    #expect(page == .lines([Line(1, .right, "右上", "海だ", "是海")]))
+    #expect(await collector.lines.count == 1)
+
+    // Claude CLI has no offline model catalog endpoint.
+    await #expect(throws: TranslationError.incompatible) { try await mockModels(claudeScript, settings: settings) }
+
+    // Rejects tool_use in stream events.
+    let toolScript = """
+    read -r inputMsg
+    printf '%s\\n' '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","name":"Bash"}}}'
+    """
+    await #expect(throws: TranslationError.tool) { try await mock(toolScript, settings: settings) }
+
+    // Classifies result auth/quota/incomplete errors and stderr login errors on EOF.
+    let authResultScript = """
+    read -r inputMsg
+    printf '%s\\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Authentication required: please sign in"}'
+    """
+    await #expect(throws: TranslationError.auth) { try await mock(authResultScript, settings: settings) }
+
+    let stderrAuthScript = """
+    read -r inputMsg
+    echo 'Error: Not logged in. Please run claude login.' >&2
+    exit 1
+    """
+    await #expect(throws: TranslationError.auth) { try await mock(stderrAuthScript, settings: settings) }
+
+    let maxTurnsScript = """
+    read -r inputMsg
+    printf '%s\\n' '{"type":"result","subtype":"error_max_turns","is_error":false,"result":null}'
+    """
+    await #expect(throws: TranslationError.incomplete) { try await mock(maxTurnsScript, settings: settings) }
+
+    // Provider-specific error messages and labels reflect the active CLI.
+    settings.claude.modelID = "sonnet"
+    settings.claude.effort = "low"
+    #expect(settings.label == "Claude · Sonnet · Low")
+    #expect(TranslationError.auth.message(for: .claude).contains("claude"))
+    #expect(TranslationError.launch.message(for: .codex).contains("codex"))
+    #expect(TranslationError.auth.message(for: .gemini).contains("gemini"))
 }

@@ -53,8 +53,7 @@ struct BookView: View {
                 }
                 Spacer()
                 if confirming {
-                    let settings = reader.settings
-                    let target = settings.modelID + (settings.flags.isEmpty ? "" : "  ·  " + settings.flags)
+                    let target = reader.settings.targetSummary
                     Text(target).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(Color.persimmon).help(target)
                 } else {
@@ -94,10 +93,11 @@ struct BookView: View {
 
             Group {
                 if confirming {
+                    let provider = reader.settings.provider
                     VStack(spacing: 7) {
-                        Text("只将上图和翻译指令发送给 agy。翻译完成后，选区和译文保存在本机。")
+                        Text("只将上图和翻译指令发送给 \(provider.displayName)（\(provider.command)）。翻译完成后，选区和译文保存在本机。")
                             .fontWeight(.medium)
-                        Text("Antigravity 可能在云端处理、保留会话并消耗额度。停止请求不一定停止计费。")
+                        Text(provider.cloudNotice)
                             .font(.callout).foregroundStyle(Color.muted)
                     }
                 } else if reader.framing {

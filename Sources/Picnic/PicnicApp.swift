@@ -212,7 +212,7 @@ struct Desk: View {
                 Text("正在打开书页…")
             } else if reader.busy {
                 ProgressView().controlSize(.small)
-                Text("agy 正在翻译\(reader.region.rawValue)…")
+                Text("\((reader.translatedBy ?? reader.settings.provider).displayName) 正在翻译\(reader.region.rawValue)…")
             } else if reader.requestingCamera {
                 Label("等待 macOS 相机授权…", systemImage: "video")
             } else if let message = reader.cameraMessage {
@@ -228,7 +228,8 @@ struct Desk: View {
             } else if reader.isSettingsPage {
                 Label("设置页 · 相机未开启，未发送图片", systemImage: "lock")
             } else if reader.shot != nil {
-                Label("agy  ·  " + reader.timings, systemImage: "checkmark.circle")
+                Label("\((reader.translatedBy ?? reader.settings.provider).displayName)  ·  " + reader.timings,
+                      systemImage: "checkmark.circle")
             } else {
                 Label(reader.device != nil ? "相机已开启 · 仅本机预览" : "相机已关闭 · 仅本机预览", systemImage: "lock")
             }

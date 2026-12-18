@@ -20,7 +20,7 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Yuchen Jiang. Dual-licensed under MIT and Apache-2.0.</string>
-    <key>NSCameraUsageDescription</key><string>连接相机以在本机预览书页。确认送译后才向 agy 提交选区内的静态图片。</string>
+    <key>NSCameraUsageDescription</key><string>连接相机以在本机预览书页。确认送译后才向所选本机翻译服务提交选区内的静态图片。</string>
     <key>NSCameraUseContinuityCameraDeviceType</key><true/>
 </dict>
 </plist>

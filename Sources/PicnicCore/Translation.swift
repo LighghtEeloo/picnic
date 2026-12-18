@@ -91,20 +91,41 @@ public enum Page: Equatable, Sendable {
     case silent
 }
 
-public enum TranslationError: String, Error, Sendable {
-    case launch = "无法启动 agy，请检查安装和路径。"
-    case parameters = "启动参数、模型 ID 或超时无效，请检查翻译设置。"
-    case model = "该模型或档位不可用，或 agy 未确认选择。未发送图片，请在设置里读取可用模型。"
-    case disconnected = "Agent 连接中断。"
-    case incompatible = "Agent 不支持所需的 ACP 版本或图片输入。"
-    case protocolError = "Agent 返回的 ACP 消息不完整或格式有误。"
-    case auth = "请先在终端登录 agy。"
-    case quota = "额度不足或请求频率受限。"
-    case timeout = "等待超时。"
-    case tool = "翻译请求涉及工具或文件访问，已拒绝。"
-    case agent = "Agent 请求失败。"
-    case incomplete = "结果未完成。"
-    case invalidLine = "译文格式或编号有误。"
+public enum TranslationError: Error, Equatable, Sendable {
+    case launch
+    case parameters
+    case model
+    case disconnected
+    case incompatible
+    case protocolError
+    case auth
+    case quota
+    case timeout
+    case tool
+    case agent
+    case incomplete
+    case invalidLine
+
+    public func message(for provider: TranslationProvider) -> String {
+        switch self {
+        case .launch: "无法启动 \(provider.command)，请检查安装或在设置中指定路径。"
+        case .parameters: "启动参数、可执行文件路径、模型或超时无效，请检查翻译设置。"
+        case .model:
+            provider.supportsModelCatalog
+                ? "该模型或档位不可用，或 \(provider.displayName) 未确认选择。未发送图片，请在设置里读取可用模型。"
+                : "该模型或档位不可用，请检查翻译设置。"
+        case .disconnected: "\(provider.displayName) 连接中断。"
+        case .incompatible: "\(provider.displayName) 不支持所需的协议版本或图片输入。"
+        case .protocolError: "\(provider.displayName) 返回的消息不完整或格式有误。"
+        case .auth: "请先在终端登录 \(provider.command)。"
+        case .quota: "额度不足或请求频率受限。"
+        case .timeout: "等待超时。"
+        case .tool: "翻译请求涉及工具或文件访问，已拒绝。"
+        case .agent: "\(provider.displayName) 请求失败。"
+        case .incomplete: "结果未完成。"
+        case .invalidLine: "译文格式或编号有误。"
+        }
+    }
 }
 
 public protocol Translator: Sendable {
@@ -144,14 +165,18 @@ extension Region {
     }
 }
 
-/// ACP chunks may end anywhere, including inside a JSON escape. Only emit complete records.
+/// Stream chunks may end anywhere, including inside a JSON escape. Only emit complete records.
 struct LineDecoder {
     private let region: Region
     private var pending = Data()
     private var lines: [Line] = []
     private var silent = false
+    private var openedFence = false
+    private var closedFence = false
 
     init(region: Region) { self.region = region }
+
+    var hasContent: Bool { !lines.isEmpty || silent }
 
     mutating func append(_ chunk: String, emit: (Line) throws -> Void) throws {
         pending.append(contentsOf: chunk.utf8)
@@ -164,7 +189,9 @@ struct LineDecoder {
     }
 
     mutating func finish(emit: (Line) throws -> Void) throws -> Page {
-        try consume(pending, emit: emit)
+        let remainder = pending
+        pending.removeAll()
+        try consume(remainder, emit: emit)
         if silent { return .silent }
         guard !lines.isEmpty else { throw TranslationError.incomplete }
         return .lines(lines)
@@ -172,7 +199,20 @@ struct LineDecoder {
 
     private mutating func consume(_ data: Data, emit: (Line) throws -> Void) throws {
         if data.allSatisfy({ [9, 13, 32].contains($0) }) { return }
-        guard data.count <= 65536, !silent else { throw TranslationError.invalidLine }
+        guard data.count <= 65536, !closedFence else { throw TranslationError.invalidLine }
+        if let text = String(data: data, encoding: .utf8) {
+            let trimmed = text.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r"))
+            if !openedFence, lines.isEmpty, !silent,
+               trimmed == "```" || trimmed.lowercased() == "```json" || trimmed.lowercased() == "```jsonl" {
+                openedFence = true
+                return
+            }
+            if openedFence, trimmed == "```" {
+                closedFence = true
+                return
+            }
+        }
+        guard !silent else { throw TranslationError.invalidLine }
         if let object = try? JSONDecoder().decode([String: Bool].self, from: data),
            object == ["silent": true], lines.isEmpty {
             silent = true

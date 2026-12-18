@@ -117,7 +117,8 @@ final class Reader {
     private(set) var selectedEntry: PageStore.Entry?
     private(set) var savedRegion: Region?
     private(set) var openingPage = false
-    private(set) var settings: AgySettings
+    private(set) var settings: TranslationSettings
+    private(set) var translatedBy: TranslationProvider?
     var readingOrder: ReadingOrder {
         didSet {
             defaults.set(try? JSONEncoder().encode(readingOrder), forKey: "readingOrder")
@@ -129,7 +130,7 @@ final class Reader {
     var orderedLines: [Line] { readingOrder.arrange(lines) }
 
     private let store: PageStore
-    private let makeTranslator: (AgySettings, ReadingOrder) -> any Translator
+    private let makeTranslator: (TranslationSettings, ReadingOrder) -> any Translator
     private let camera: any CameraInput
     let cameraPreferences: CameraPreferences
     private(set) var recentCameraName: String?
@@ -145,8 +146,8 @@ final class Reader {
          store: PageStore = PageStore(),
          speechEngine: any SpeechEngine = SystemSpeechEngine(),
          voicevox: VoicevoxEngine = VoicevoxEngine(),
-         makeTranslator: @escaping (AgySettings, ReadingOrder) -> any Translator = {
-             AgyTranslator(settings: $0, readingOrder: $1)
+         makeTranslator: @escaping (TranslationSettings, ReadingOrder) -> any Translator = {
+             AgentTranslator(settings: $0, readingOrder: $1)
          }) {
         self.defaults = defaults
         self.camera = camera
@@ -165,16 +166,24 @@ final class Reader {
         autoPreview = defaults.object(forKey: "autoPreview") as? Bool ?? true
         cameraPreferences = CameraPreferences(defaults: defaults)
         recentCameraName = cameraPreferences.name
-        settings = defaults.data(forKey: "agySettings")
-            .flatMap { try? JSONDecoder().decode(AgySettings.self, from: $0) } ?? AgySettings()
+        if let data = defaults.data(forKey: "translationSettings"),
+           let decoded = try? JSONDecoder().decode(TranslationSettings.self, from: data),
+           (try? decoded.arguments()) != nil {
+            settings = decoded
+        } else if let data = defaults.data(forKey: "agySettings"),
+                  let migrated = TranslationSettings.decodeLegacyAgy(data) {
+            settings = migrated
+        } else {
+            settings = TranslationSettings()
+        }
         readingOrder = defaults.data(forKey: "readingOrder")
             .flatMap { try? JSONDecoder().decode(ReadingOrder.self, from: $0) } ?? ReadingOrder()
     }
 
-    func saveSettings(_ value: AgySettings) {
+    func saveSettings(_ value: TranslationSettings) {
         guard !busy, (try? value.arguments()) != nil else { return }
         if value != settings {
-            defaults.set(try? JSONEncoder().encode(value), forKey: "agySettings")
+            defaults.set(try? JSONEncoder().encode(value), forKey: "translationSettings")
             settings = value
             revokeApproval()
         }
@@ -390,7 +399,8 @@ final class Reader {
         timings = ""
         busy = true
         ticket = UUID()
-        let id = ticket, mode = region
+        let id = ticket, mode = region, provider = settings.provider
+        translatedBy = provider
         let translator = makeTranslator(settings, readingOrder)
         let start = ContinuousClock.now
         request = Task { [weak self] in
@@ -424,7 +434,7 @@ final class Reader {
                 self.request = nil
             } catch {
                 guard let self, self.ticket == id else { return }
-                self.failure = (error as? TranslationError)?.rawValue ?? "请求中断。"
+                self.failure = (error as? TranslationError)?.message(for: provider) ?? "请求中断。"
                 self.busy = false
                 self.request = nil
             }
@@ -555,6 +565,7 @@ final class Reader {
         previous = false
         failure = nil
         timings = ""
+        translatedBy = nil
         showNotes = true
     }
 }

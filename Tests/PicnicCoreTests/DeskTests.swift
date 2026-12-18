@@ -232,15 +232,23 @@ func exampleWindow() async throws {
     try #require(rep.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("ReadToEnd.png"))
     reader.end()
 
-    let config = NSHostingView(rootView: AgentSettings(reader: reader).buttonStyle(ActionStyle())
-        .foregroundStyle(Color.ink).background(Color.paper).environment(\.colorScheme, .light))
-    config.frame.size = config.fittingSize
-    window.contentView = config
-    window.setContentSize(config.fittingSize)
-    config.layoutSubtreeIfNeeded()
-    let settings = try #require(config.bitmapImageRepForCachingDisplay(in: config.bounds))
-    config.cacheDisplay(in: config.bounds, to: settings)
-    try #require(settings.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent("Settings.png"))
+    for provider in TranslationProvider.allCases {
+        var previewSettings = TranslationSettings(provider: provider)
+        if provider == .codex { previewSettings.codex.modelID = "gpt-5.4"; previewSettings.codex.effort = "low" }
+        if provider == .claude { previewSettings.claude.modelID = "sonnet"; previewSettings.claude.effort = "low" }
+        reader.saveSettings(previewSettings)
+        let config = NSHostingView(rootView: AgentSettings(reader: reader).buttonStyle(ActionStyle())
+            .foregroundStyle(Color.ink).background(Color.paper).environment(\.colorScheme, .light))
+        config.frame.size = config.fittingSize
+        window.contentView = config
+        window.setContentSize(config.fittingSize)
+        config.layoutSubtreeIfNeeded()
+        let settings = try #require(config.bitmapImageRepForCachingDisplay(in: config.bounds))
+        config.cacheDisplay(in: config.bounds, to: settings)
+        let file = provider == .agy ? "Settings.png" : "Settings-\(provider.rawValue).png"
+        try #require(settings.representation(using: .png, properties: [:])).write(to: url.deletingLastPathComponent().appendingPathComponent(file))
+    }
+    reader.saveSettings(TranslationSettings())
 
     for managing in [false, true] {
         let speech = NSHostingView(rootView: SpeechSettingsView(reader: reader, managing: managing)
@@ -279,13 +287,18 @@ func exampleWindow() async throws {
     model.cameraPreferences.remember(camera)
     model.cameraPreferences.save(turns: 3, for: camera.id)
     model.cameraPreferences.save(turns: 1, for: other.id)
-    var settings = AgySettings()
-    settings.modelID = "gemini-4-hydrogen-low"
-    settings.flags = "--stdio"
+    var settings = TranslationSettings(provider: .codex)
+    settings.agy.modelID = "gemini-4-hydrogen-low"
+    settings.agy.flags = "--stdio"
+    settings.codex.modelID = "gpt-5.4"
+    settings.codex.effort = "low"
+    settings.claude.modelID = "sonnet"
     model.saveSettings(settings)
     model.end()
     let reopened = Reader(defaults: store)
     #expect(reopened.settings == settings)
+    #expect(reopened.settings.provider == .codex)
+    #expect(reopened.settings.agy.modelID == "gemini-4-hydrogen-low" && reopened.settings.claude.modelID == "sonnet")
     #expect(reopened.isSettingsPage && reopened.device == nil)
     #expect(reopened.recentCameraName == camera.name)
     let prefs = reopened.cameraPreferences

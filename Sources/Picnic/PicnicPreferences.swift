@@ -37,7 +37,12 @@ enum PicnicPreferences {
 
         let decoder = JSONDecoder()
         copy("readingOrder", as: Data.self) { (try? decoder.decode(ReadingOrder.self, from: $0)) != nil }
-        copy("agySettings", as: Data.self) { (try? decoder.decode(AgySettings.self, from: $0).arguments()) != nil }
+        copy("translationSettings", as: Data.self) {
+            (try? decoder.decode(TranslationSettings.self, from: $0).arguments()) != nil
+        }
+        if settings["translationSettings"] == nil {
+            copy("agySettings", as: Data.self) { TranslationSettings.decodeLegacyAgy($0) != nil }
+        }
         copy("speechSettings", as: Data.self) {
             guard let speech = try? decoder.decode(SpeechSettings.self, from: $0) else { return false }
             return (0.6...1.4).contains(speech.rate)

@@ -24,13 +24,14 @@ struct PreferenceTests {
 
     @Test func importOnlyPicnicSettingsWithNewestChoicesAndPerDeviceRotations() throws {
         try withDomains { defaults in
-            var agent = AgySettings()
-            agent.modelID = "gemini-4-hydrogen-low"
+            let legacyAgy = Data(#"{"modelID":"gemini-4-hydrogen-low","flags":"","timeoutSeconds":90}"#.utf8)
+            var expectedSettings = TranslationSettings()
+            expectedSettings.agy.modelID = "gemini-4-hydrogen-low"
             let order = ReadingOrder(dialogue: .leftToRight)
             let legacy: [String: Any] = [
                 "autoPreview": true, "showGuides": true, "noteSize": 16,
                 "pronunciation": Pronunciation.romaji.rawValue, "visibleKinds": ["对白"],
-                "agySettings": try JSONEncoder().encode(agent), "readingOrder": try JSONEncoder().encode(order),
+                "agySettings": legacyAgy, "readingOrder": try JSONEncoder().encode(order),
                 "confirmedCamera": "old", "lastCameraName": "Old", "cameraTurns": ["old": 2, "new": 1],
                 "confirmed": true, "NSWindow Frame reader": "ignored"
             ]
@@ -49,7 +50,7 @@ struct PreferenceTests {
 
             let reader = open()
             #expect(!reader.autoPreview && reader.visibleKinds.isEmpty)
-            #expect(reader.settings == agent && reader.readingOrder == order && reader.speechSettings == speech)
+            #expect(reader.settings == expectedSettings && reader.readingOrder == order && reader.speechSettings == speech)
             #expect(reader.cameraPreferences.id == "new" && reader.recentCameraName == "New")
             #expect(reader.cameraPreferences.turns(for: "old") == 2)
             let stored = try #require(reader.defaults.persistentDomain(forName: domain))
@@ -64,30 +65,34 @@ struct PreferenceTests {
 
     @Test func malformedBundleValuesFallBackWithoutMixingCameraIdentities() throws {
         try withDomains { defaults in
-            var invalidAgent = AgySettings()
-            invalidAgent.flags = "--unknown"
+            let invalidAgent = Data(#"{"modelID":"gemini-4-neon-low","flags":"--unknown","timeoutSeconds":90}"#.utf8)
+            var invalidTranslation = TranslationSettings(provider: .codex)
+            invalidTranslation.codex.flags = "--unknown"
             var invalidSpeech = SpeechSettings()
             invalidSpeech.rate = 10
             defaults.setPersistentDomain([
                 "noteSize": 99, "pronunciation": "unknown", "visibleKinds": ["unknown"],
-                "readingOrder": Data("bad".utf8), "agySettings": try JSONEncoder().encode(invalidAgent),
+                "readingOrder": Data("bad".utf8),
+                "translationSettings": try JSONEncoder().encode(invalidTranslation),
+                "agySettings": invalidAgent,
                 "speechSettings": try JSONEncoder().encode(invalidSpeech),
                 "confirmedCamera": "new", "cameraTurns": ["new": 4, "other": -1]
             ], forName: current)
-            var agent = AgySettings()
-            agent.flags = "--stdio"
+            let legacyAgent = Data(#"{"modelID":"gemini-4-neon-low","flags":"--stdio","timeoutSeconds":90}"#.utf8)
+            var expectedAgent = TranslationSettings()
+            expectedAgent.agy.flags = "--stdio"
             let order = ReadingOrder(pages: .leftToRight)
             let speech = Data("""
                 {"voiceID":"ja","rate":1.2,"gap":3,"preferKana":false,"autoRead":true,"includeSounds":true,"repeatLines":false}
                 """.utf8)
             defaults.setPersistentDomain([
                 "noteSize": 19, "pronunciation": Pronunciation.off.rawValue, "visibleKinds": ["旁白"],
-                "readingOrder": try JSONEncoder().encode(order), "agySettings": try JSONEncoder().encode(agent),
+                "readingOrder": try JSONEncoder().encode(order), "agySettings": legacyAgent,
                 "speechSettings": speech, "confirmedCamera": "old", "lastCameraName": "Old", "cameraTurns": ["new": 2]
             ], forName: older)
 
             let reader = open()
-            #expect(reader.settings == agent && reader.readingOrder == order && reader.visibleKinds == [.narration])
+            #expect(reader.settings == expectedAgent && reader.readingOrder == order && reader.visibleKinds == [.narration])
             #expect(reader.speechSettings.voiceID == "ja" && reader.speechSettings.autoRead)
             #expect(reader.speechSettings.gap.seconds == 2 && reader.speechSettings.rate == 1.2)
             #expect(reader.defaults.integer(forKey: "noteSize") == 19)
@@ -110,8 +115,10 @@ struct PreferenceTests {
             reader.autoPreview = false
             reader.cameraPreferences.remember(CameraOption(id: "desk", name: "Desk"))
             reader.cameraPreferences.save(turns: 1, for: "desk")
-            var agent = AgySettings()
-            agent.timeoutSeconds = 60
+            var agent = TranslationSettings(provider: .claude)
+            agent.agy.timeoutSeconds = 60
+            agent.claude.modelID = "sonnet"
+            agent.claude.effort = "low"
             reader.saveSettings(agent)
 
             defaults.setPersistentDomain(["autoPreview": true, "noteSize": 23], forName: current)
