@@ -12,6 +12,6 @@ Please include:
 
 ## Security Model Summary
 
-- Camera preview stays local; images are sent to `agy` only after explicit user confirmation.
-- Each translation runs `agy acp` in an isolated temporary directory and rejects file, terminal, and tool permission requests.
+- Camera preview stays local; images are sent to the selected local CLI (`agy`, `gemini`, `codex`, or `claude`) only after explicit user confirmation.
+- Each translation runs in an isolated `0700` temporary directory without shell invocation, with provider-specific tool, MCP, file, terminal, and permission requests disabled or rejected.
 - Optional VOICEVOX engine downloads are pinned to exact release filenames, byte sizes, and SHA-256 digests before extraction.
