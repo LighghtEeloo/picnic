@@ -88,6 +88,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     private var accountDefault: ModelChoice { ModelChoice(id: "", label: "账号默认", efforts: effortLevels) }
 
     /// Choices offered until a catalog is read. They are advisory: only a catalog rejects an ID.
+    /// Codex lists only the account default, since its models differ by account and come from the catalog.
     public var presets: [ModelChoice] {
         switch self {
         case .agy:
@@ -95,7 +96,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
                 ModelChoice(id: $0, label: Self.agyFamilyName($0), efforts: effortLevels)
             }
         case .codex:
-            [accountDefault] + ["gpt-5.4", "gpt-5.4-mini"].map { ModelChoice(id: $0, label: $0, efforts: effortLevels) }
+            [accountDefault]
         case .claude:
             [accountDefault] + ["sonnet", "opus", "haiku"].map {
                 ModelChoice(id: $0, label: $0.capitalized, efforts: effortLevels)
@@ -140,7 +141,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var modelPlaceholder: String {
         switch self {
         case .agy: "完整 ID，例如 gemini-4-neon-low"
-        case .codex: "模型 ID，例如 gpt-5.4"
+        case .codex: "完整模型 ID"
         case .claude: "别名或完整模型 ID，例如 sonnet"
         }
     }
@@ -148,7 +149,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var modelHelp: String {
         switch self {
         case .agy: "模型和档位由 ACP 会话设置，不会自动换档。读取可用模型只建空会话，不发送书页。"
-        case .codex: "「账号默认」沿用 Codex 的默认模型与档位。经 codex app-server 逐句流式返回，禁用工具与联网搜索。"
+        case .codex: "「账号默认」沿用 Codex 的默认模型与档位；其他模型请点 ↻ 读取，或选「自定义」填写。经 codex app-server 逐句流式返回，禁用工具与联网搜索。"
         case .claude: "「账号默认」沿用 Claude Code 的默认模型与档位，其他模型可选「自定义」填写。禁用所有内置工具、MCP 与会话保存。"
         }
     }

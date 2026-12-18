@@ -297,7 +297,9 @@ func liveSample() async throws {
         #expect(settings.issue(in: agyCatalog) == expected)
     }
 
-    // Codex keeps the account default first and drops levels the command line would reject.
+    // Codex offers no built-in models: only the account default until a catalog is read.
+    #expect(TranslationProvider.codex.presets.map(\.id) == [""])
+    // Its catalog keeps the account default first and drops levels the command line would reject.
     let codexCatalog = TranslationProvider.codex.choices(from: [
         ModelOption(id: "gpt-5.4", displayName: "GPT-5.4", supportedEfforts: ["minimal", "low", "medium", "high"]),
         ModelOption(id: "gpt-5.4-mini", displayName: "", supportedEfforts: [])

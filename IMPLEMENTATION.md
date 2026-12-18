@@ -148,6 +148,7 @@ Antigravity 默认 `gemini-4-neon-low`，在 `session/prompt` 前核对 `configO
 Antigravity 与 Codex 支持不发图读取可用模型列表；Claude Code CLI 未提供离线目录查询，由设置页提供常用别名与自定义模型 ID。
 设置页把常用模型或读到的目录整理为 `ModelChoice`：Antigravity 按档位后缀合并为模型族，档位只保留所选模型支持且命令行接受的值。
 目录按服务缓存在设置页内，并记下读取时的可执行文件与参数，改动其一即失效。读到目录后，列表外的模型或档位不能保存。
+Codex 的模型因账号而异，不内置常用模型：读取目录前只提供账号默认与自定义。
 
 可执行文件未手填时，按固定安全目录顺序查找（Homebrew、`/usr/local/bin`、`~/.local/bin`、Nix profile、常见 npm/volta/asdf/mise/pnpm/bun/nvm/fnm 目录），不执行 shell 探测。
 手填路径仅接受绝对路径或 `~/...`，拒绝相对路径、路径穿越段与控制字符。启动子进程时把所选可执行文件所在目录及 Homebrew 路径前置到子进程 `PATH`，避免从访达启动时 `#!/usr/bin/env node` 脚本找不到 `node`。
