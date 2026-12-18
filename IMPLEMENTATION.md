@@ -56,10 +56,9 @@
 只将裁剪后的静态图和翻译指令交给 Agent，不传项目路径或其他书页，拒绝一切工具调用、文件访问、终端执行与权限请求。
 `Translator` 接口接收图片和页侧，逐句返回台词，最后给出完整结果或错误。
 
-四种后端统一实现 `Translator`，按各自支持的流式协议逐句送入 `LineDecoder`：
+三种后端统一实现 `Translator`，按各自支持的流式协议逐句送入 `LineDecoder`：
 
 - **Antigravity (`agy`)**：启动 `agy acp`，通过 ACP JSON-RPC 2.0 握手检查协议版本与图片能力，经 `session/new` 核对可用模型并用 `session/set_config_option` 依次校验 `model` 与 `thought_level`，以 Base64 `image` 块发送图片并接收 `agent_message_chunk`。
-- **Gemini CLI (`gemini`)**：启动 `gemini --acp --no-telemetry`（选定模型时附带 `--model`），复用同一套 ACP 通道检查图片能力与拒绝工具/权限请求；初始化前跳过少量已知的非 JSON 启动提示行，初始化后严格校验 JSON-RPC。
 - **Codex (`codex`)**：启动 `codex app-server --listen stdio://`，完成 `initialize`/`initialized` 握手后，需要校验或查询目录时调用 `model/list` 检查图片模态与支持的思考档位；通过 `thread/start` 建立 `ephemeral: true`、`sandbox: "read-only"`、`approvalPolicy: "untrusted"`、`approvalsReviewer: "user"` 且关闭 `web_search` 的会话，将静态图写入临时目录后经 `turn/start`（`localImage`）提交，流式读取 `item/agentMessage/delta`，收到任何审批请求或非文本工具项即拒绝并中断。
 - **Claude Code (`claude`)**：启动 `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`，固定传入 `--tools ""`、`--strict-mcp-config`、`--disable-slash-commands`、`--no-session-persistence` 与 `--permission-mode dontAsk`；向标准输入写入含 Base64 图片块的单条 `user` JSON 后关闭输入，从 `stream_event`（`text_delta`）逐句解码并在出现任何 `tool_use` 块时立即中止。
 
@@ -145,8 +144,8 @@ E 和「阅读」菜单共用 `pageReadingCommand`，只在主阅读窗口有可
 ### 模型、路径与命令行
 
 `TranslationSettings` 按服务分别保存 `modelID`、`effort`、`flags`、`executablePath` 与 `timeoutSeconds`，存在 `translationSettings` 偏好项中；旧版 `agySettings` 自动迁移到 `agy` 配置，缺少的新增字段使用默认值。
-Antigravity 默认 `gemini-4-neon-low`，在 `session/prompt` 前核对 `configOptions`；Gemini CLI、Codex、Claude Code 默认留空，由各 CLI 使用账号默认模型。
-Antigravity、Gemini CLI 与 Codex 支持不发图读取可用模型列表；Claude Code CLI 未提供离线目录查询，由设置页提供常用快捷项与手填模型 ID。
+Antigravity 默认 `gemini-4-neon-low`，在 `session/prompt` 前核对 `configOptions`；Codex 与 Claude Code 默认留空，由各 CLI 使用账号默认模型。
+Antigravity 与 Codex 支持不发图读取可用模型列表；Claude Code CLI 未提供离线目录查询，由设置页提供常用快捷项与手填模型 ID。
 
 可执行文件未手填时，按固定安全目录顺序查找（Homebrew、`/usr/local/bin`、`~/.local/bin`、Nix profile、常见 npm/volta/asdf/mise/pnpm/bun/nvm/fnm 目录），不执行 shell 探测。
 手填路径仅接受绝对路径或 `~/...`，拒绝相对路径、路径穿越段与控制字符。启动子进程时把所选可执行文件所在目录及 Homebrew 路径前置到子进程 `PATH`，避免从访达启动时 `#!/usr/bin/env node` 脚本找不到 `node`。

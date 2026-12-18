@@ -27,7 +27,6 @@ public struct ModelPreset: Equatable, Sendable, Identifiable {
 
 public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identifiable {
     case agy
-    case gemini
     case codex
     case claude
 
@@ -36,7 +35,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var displayName: String {
         switch self {
         case .agy: "Antigravity"
-        case .gemini: "Gemini CLI"
         case .codex: "Codex"
         case .claude: "Claude Code"
         }
@@ -45,7 +43,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var shortName: String {
         switch self {
         case .agy: "agy"
-        case .gemini: "Gemini"
         case .codex: "Codex"
         case .claude: "Claude"
         }
@@ -56,7 +53,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var protocolLabel: String {
         switch self {
         case .agy: "Antigravity CLI  /  ACP"
-        case .gemini: "Gemini CLI  /  ACP"
         case .codex: "Codex CLI  /  App Server"
         case .claude: "Claude Code  /  Stream JSON"
         }
@@ -69,7 +65,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var effortLevels: [String] {
         switch self {
         case .agy: ["low", "medium", "high", "xhigh"]
-        case .gemini: []
         case .codex: ["low", "medium", "high", "xhigh"]
         case .claude: ["low", "medium", "high", "xhigh", "max"]
         }
@@ -78,7 +73,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var presets: [ModelPreset] {
         switch self {
         case .agy: [ModelPreset("Neon", "gemini-4-neon"), ModelPreset("Hydrogen", "gemini-4-hydrogen")]
-        case .gemini: [ModelPreset("默认", ""), ModelPreset("2.5 Pro", "gemini-2.5-pro"), ModelPreset("2.5 Flash", "gemini-2.5-flash")]
         case .codex: [ModelPreset("默认", ""), ModelPreset("gpt-5.4", "gpt-5.4"), ModelPreset("gpt-5.4-mini", "gpt-5.4-mini")]
         case .claude: [ModelPreset("默认", ""), ModelPreset("Sonnet", "sonnet"), ModelPreset("Opus", "opus"), ModelPreset("Haiku", "haiku")]
         }
@@ -87,7 +81,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var modelPlaceholder: String {
         switch self {
         case .agy: "gemini-4-neon-low"
-        case .gemini: "留空使用 Gemini CLI 默认模型"
         case .codex: "留空使用 Codex 账号默认模型"
         case .claude: "留空使用 Claude Code 默认模型（如 sonnet、opus）"
         }
@@ -96,7 +89,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var modelHelp: String {
         switch self {
         case .agy: "默认 Neon · Low。可试 Hydrogen 或手填完整 ID。模型和档位由 ACP 会话设置，不会自动换档。"
-        case .gemini: "留空使用账号默认模型，或手填模型 ID。通过 gemini --acp 传图，不执行工具与文件访问。"
         case .codex: "留空使用账号默认模型与档位，或从可用模型中选择。通过 codex app-server 逐句流式返回，禁用工具与联网搜索。"
         case .claude: "留空使用账号默认模型与档位，或填别名（sonnet / opus / haiku）及完整 ID。禁用所有内置工具、MCP 与会话保存。"
         }
@@ -105,7 +97,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var flagsPlaceholder: String {
         switch self {
         case .agy: "可选，例如 --process-per-session"
-        case .gemini: "可选，例如 --experimental-acp"
         case .codex: "可选，例如 --strict-config"
         case .claude: "可选，例如 --max-budget-usd 0.5"
         }
@@ -114,7 +105,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var flagsHelp: String {
         switch self {
         case .agy: "空格分隔。支持 --agent 名称（指定 Agent）、--process-per-session（独立进程）和 --stdio。隔离、权限和日志选项固定，不执行 shell。"
-        case .gemini: "空格分隔。支持 --experimental-acp（兼容旧版 Gemini CLI）和 --sandbox。工具权限与遥测隔离固定，不执行 shell。"
         case .codex: "空格分隔。支持 --enable 特性、--disable 特性 和 --strict-config。模型与档位通过 App Server 会话设置，不执行 shell。"
         case .claude: "空格分隔。支持 --safe-mode（忽略用户自定义配置）和 --max-budget-usd 金额。工具禁用、MCP 隔离与无落盘选项固定，不执行 shell。"
         }
@@ -123,7 +113,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
     public var cloudNotice: String {
         switch self {
         case .agy: "Antigravity 可能在云端处理、保留会话并消耗额度。停止请求不一定停止计费。"
-        case .gemini: "Gemini CLI 可能经由 Google 云端处理并消耗额度。停止请求不一定停止计费。"
         case .codex: "Codex 可能经由 OpenAI 云端处理并消耗额度。停止请求不一定停止计费。"
         case .claude: "Claude Code 可能经由 Anthropic 云端处理并消耗额度。停止请求不一定停止计费。"
         }
@@ -157,7 +146,7 @@ public struct ProviderConfig: Codable, Equatable, Sendable {
     public static func defaults(for provider: TranslationProvider) -> ProviderConfig {
         switch provider {
         case .agy: ProviderConfig(modelID: "gemini-4-neon-low")
-        case .gemini, .codex, .claude: ProviderConfig()
+        case .codex, .claude: ProviderConfig()
         }
     }
 
@@ -193,31 +182,28 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
 
     public var provider: TranslationProvider
     public var agy: ProviderConfig
-    public var gemini: ProviderConfig
     public var codex: ProviderConfig
     public var claude: ProviderConfig
 
     public init(provider: TranslationProvider = .agy,
                 agy: ProviderConfig = .defaults(for: .agy),
-                gemini: ProviderConfig = .defaults(for: .gemini),
                 codex: ProviderConfig = .defaults(for: .codex),
                 claude: ProviderConfig = .defaults(for: .claude)) {
         self.provider = provider
         self.agy = agy
-        self.gemini = gemini
         self.codex = codex
         self.claude = claude
     }
 
     private enum CodingKeys: String, CodingKey {
-        case provider, agy, gemini, codex, claude
+        case provider, agy, codex, claude
     }
 
     public init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        provider = try fields.decodeIfPresent(TranslationProvider.self, forKey: .provider) ?? .agy
+        let rawProvider = try fields.decodeIfPresent(String.self, forKey: .provider)
+        provider = rawProvider.flatMap(TranslationProvider.init(rawValue:)) ?? .agy
         agy = try fields.decodeIfPresent(ProviderConfig.self, forKey: .agy) ?? .defaults(for: .agy)
-        gemini = try fields.decodeIfPresent(ProviderConfig.self, forKey: .gemini) ?? .defaults(for: .gemini)
         codex = try fields.decodeIfPresent(ProviderConfig.self, forKey: .codex) ?? .defaults(for: .codex)
         claude = try fields.decodeIfPresent(ProviderConfig.self, forKey: .claude) ?? .defaults(for: .claude)
     }
@@ -226,7 +212,6 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         get {
             switch provider {
             case .agy: agy
-            case .gemini: gemini
             case .codex: codex
             case .claude: claude
             }
@@ -234,7 +219,6 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         set {
             switch provider {
             case .agy: agy = newValue
-            case .gemini: gemini = newValue
             case .codex: codex = newValue
             case .claude: claude = newValue
             }
@@ -274,10 +258,6 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
             let level = config.agyEffort.map(TranslationProvider.effortLabel)
             let model = [name, level].compactMap { $0 }.joined(separator: " · ")
             return "agy · " + model
-        case .gemini:
-            let id = config.trimmedModelID
-            let short = id.isEmpty ? "默认" : id.replacingOccurrences(of: "gemini-", with: "")
-            return "Gemini · " + short
         case .codex:
             let id = config.trimmedModelID
             let name = id.isEmpty ? "默认" : id
@@ -302,8 +282,6 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         switch provider {
         case .agy:
             parts.append(model)
-        case .gemini:
-            parts.append(model.isEmpty ? "默认模型" : model)
         case .codex, .claude:
             let base = model.isEmpty ? "默认模型" : model
             if config.effort.isEmpty {
@@ -338,9 +316,6 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         case .agy:
             guard Self.isIdentifier(model), effort.isEmpty else { throw TranslationError.parameters }
             return try Self.agyArguments(flags: config.flags)
-        case .gemini:
-            guard (model.isEmpty || Self.isModelIdentifier(model)), effort.isEmpty else { throw TranslationError.parameters }
-            return try Self.geminiArguments(model: model, flags: config.flags)
         case .codex:
             guard (model.isEmpty || Self.isModelIdentifier(model)),
                   (effort.isEmpty || selected.effortLevels.contains(effort))
@@ -396,30 +371,6 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
             default: throw TranslationError.parameters
             }
         }
-        return result
-    }
-
-    private static func geminiArguments(model: String, flags: String) throws -> [String] {
-        var acpFlag = "--acp"
-        var extra = [String]()
-        let tokens = flags.split(whereSeparator: \.isWhitespace).map(String.init)
-        var seen = Set<String>()
-        for token in tokens {
-            let parts = token.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            guard let first = parts.first, seen.insert(String(first)).inserted else { throw TranslationError.parameters }
-            let value = parts.count == 2 ? String(parts[1]) : nil
-            switch first {
-            case "--experimental-acp" where value == nil:
-                acpFlag = "--experimental-acp"
-            case "--sandbox" where value == nil || value == "true":
-                extra.append("--sandbox")
-            default:
-                throw TranslationError.parameters
-            }
-        }
-        var result = [acpFlag, "--no-telemetry"]
-        if !model.isEmpty { result += ["--model", model] }
-        result += extra
         return result
     }
 

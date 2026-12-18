@@ -100,12 +100,10 @@ final class ProcessStream {
         try? input.close()
     }
 
-    /// Reads the next newline-delimited JSON object. When `skipPreamble` is true,
-    /// ignores up to 16 non-JSON startup lines (such as cached-credential notices).
-    func receiveJSON(skipPreamble: Bool = false) async throws -> JSONObject {
+    /// Reads the next newline-delimited JSON object from stdout.
+    func receiveJSON() async throws -> JSONObject {
         var bytes = [UInt8](repeating: 0, count: 65536)
         var scanned = 0
-        var skipped = 0
         while true {
             try check()
             drainStderr()
@@ -114,14 +112,10 @@ final class ProcessStream {
                 buffer.removeSubrange(...end)
                 scanned = 0
                 if raw.allSatisfy({ [9, 13, 32].contains($0) }) { continue }
-                if let object = try? JSONSerialization.jsonObject(with: raw) as? JSONObject {
-                    return object
+                guard let object = try? JSONSerialization.jsonObject(with: raw) as? JSONObject else {
+                    throw TranslationError.protocolError
                 }
-                if skipPreamble, skipped < 16, raw.count <= 4096 {
-                    skipped += 1
-                    continue
-                }
-                throw TranslationError.protocolError
+                return object
             }
             scanned = buffer.count
             guard scanned < 32 * 1024 * 1024 else { throw TranslationError.protocolError }

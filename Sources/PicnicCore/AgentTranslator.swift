@@ -34,10 +34,9 @@ public struct AgentTranslator: Translator {
     /// Reads available models without sending an image or prompt, for providers that support a catalog API.
     public func availableModels() async throws -> [ModelOption] {
         switch settings.provider {
-        case .agy, .gemini:
-            return try await ACPTranslator(provider: settings.provider, executable: resolvedExecutable,
-                                           timeout: resolvedTimeout, settings: settings,
-                                           readingOrder: readingOrder).availableModels()
+        case .agy:
+            return try await AgyTranslator(executable: resolvedExecutable, timeout: resolvedTimeout,
+                                           settings: settings, readingOrder: readingOrder).availableModels()
         case .codex:
             return try await CodexTranslator(executable: resolvedExecutable, timeout: resolvedTimeout,
                                              settings: settings, readingOrder: readingOrder).availableModels()
@@ -48,10 +47,10 @@ public struct AgentTranslator: Translator {
 
     public func translate(png: Data, region: Region, onLine: @Sendable (Line) async -> Void) async throws -> Page {
         switch settings.provider {
-        case .agy, .gemini:
-            return try await ACPTranslator(provider: settings.provider, executable: resolvedExecutable,
-                                           timeout: resolvedTimeout, settings: settings,
-                                           readingOrder: readingOrder).translate(png: png, region: region, onLine: onLine)
+        case .agy:
+            return try await AgyTranslator(executable: resolvedExecutable, timeout: resolvedTimeout,
+                                           settings: settings, readingOrder: readingOrder)
+                .translate(png: png, region: region, onLine: onLine)
         case .codex:
             return try await CodexTranslator(executable: resolvedExecutable, timeout: resolvedTimeout,
                                              settings: settings, readingOrder: readingOrder)

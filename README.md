@@ -23,7 +23,7 @@
 
 ## 安装
 
-需要 macOS 14+（支持 Apple Silicon 与 Intel Mac）。试读与本机朗读无需登录服务；送译书页需要任一已登录的本机 CLI：Antigravity（`agy`）、Gemini CLI（`gemini`）、Codex（`codex`）或 Claude Code（`claude`）。应用会自动在常见安装目录（Homebrew、`/usr/local/bin`、`~/.local/bin`、Nix 及常见 npm/nvm/volta/mise/pnpm/bun 目录）查找可执行文件，也可在翻译设置中手填路径。
+需要 macOS 14+（支持 Apple Silicon 与 Intel Mac）。试读与本机朗读无需登录服务；送译书页需要任一已登录的本机 CLI：Antigravity（`agy`）、Codex（`codex`）或 Claude Code（`claude`）。应用会自动在常见安装目录（Homebrew、`/usr/local/bin`、`~/.local/bin`、Nix 及常见 npm/nvm/volta/mise/pnpm/bun 目录）查找可执行文件，也可在翻译设置中手填路径。
 
 ### Homebrew（推荐）
 
@@ -149,10 +149,9 @@ VOICEVOX 在加载音色或朗读时按需启动。停读、翻页或收起设�
 
 ## 翻译设置（⌘,）
 
-点击左上角当前模型按钮（默认 **Neon · Low**），可在四种本机 CLI 之间切换，各自独立记住模型、思考档位、可执行文件路径、超时和额外启动参数：
+点击左上角当前模型按钮（默认 **Neon · Low**），可在三种本机 CLI 之间切换，各自独立记住模型、思考档位、可执行文件路径、超时和额外启动参数：
 
 - **Antigravity (`agy`)**：通过 `agy acp` 会话设置模型和档位，默认 `gemini-4-neon-low`。可选 Neon / Hydrogen 与四种思考档位，或手填完整 ID；「读取可用模型」仅建空会话，不发图。
-- **Gemini CLI (`gemini`)**：通过 `gemini --acp` 逐句流式翻译。模型留空时使用账号默认，也支持常用预设、手填 ID 和「读取可用模型」。
 - **Codex (`codex`)**：通过 `codex app-server` 逐句流式翻译。模型与思考档位留空时使用账号默认，支持「读取可用模型」校验图片输入与档位。
 - **Claude Code (`claude`)**：通过 `claude -p` 的 `stream-json` 双向流逐句翻译，禁用所有内置工具、MCP 与会话落盘。模型与思考档位留空时使用账号默认，支持常用别名（如 `sonnet`、`opus`、`haiku`）或完整模型 ID。
 

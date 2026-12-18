@@ -71,7 +71,7 @@ struct AgentSettings: View {
             Divider()
 
             HStack {
-                Text(provider.effortLevels.isEmpty ? "模型" : "模型与档位").font(.headline)
+                Text("模型与档位").font(.headline)
                 Spacer()
                 if provider.supportsModelCatalog {
                     if lookup != nil { ProgressView().controlSize(.small) }
@@ -205,15 +205,6 @@ struct AgentSettings: View {
                 .pickerStyle(.segmented).labelsHidden().frame(width: 288)
                 .disabled(active.agyEffort == nil)
             }
-        case .gemini:
-            HStack(spacing: 8) {
-                ForEach(provider.presets) { preset in
-                    Button(preset.label) { draft.active.modelID = preset.modelID }
-                        .buttonStyle(ActionStyle(primary: active.trimmedModelID == preset.modelID))
-                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.desk))
-                }
-                Spacer()
-            }
         case .codex, .claude:
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -271,8 +262,6 @@ struct AgentSettings: View {
         switch provider {
         case .agy:
             return "ACP  →  " + model
-        case .gemini:
-            return "ACP  →  " + (model.isEmpty ? "默认模型" : model)
         case .codex:
             let m = model.isEmpty ? "默认模型" : model
             let e = active.effort.isEmpty ? "默认档位" : TranslationProvider.effortLabel(active.effort)

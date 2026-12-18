@@ -213,17 +213,6 @@ func liveSample() async throws {
     settings.agy.effort = "high"
     #expect(throws: TranslationError.parameters) { try settings.arguments(for: .agy) }
 
-    // Gemini CLI
-    settings.provider = .gemini
-    #expect(try settings.arguments() == ["--acp", "--no-telemetry"])
-    settings.gemini.modelID = "gemini-2.5-pro"
-    settings.gemini.flags = "--experimental-acp --sandbox"
-    #expect(try settings.arguments() == ["--experimental-acp", "--no-telemetry", "--model", "gemini-2.5-pro", "--sandbox"])
-    for bad in ["--model gemini-2.5-flash", "-m flash", "--yolo", "--approval-mode auto", "--sandbox --sandbox"] {
-        settings.gemini.flags = bad
-        #expect(throws: TranslationError.parameters) { try settings.arguments() }
-    }
-
     // Codex
     settings.provider = .codex
     #expect(try settings.arguments() == ["app-server", "--listen", "stdio://", "-c", "analytics.enabled=false"])
@@ -287,30 +276,30 @@ func liveSample() async throws {
     }
 
     // Directory with the same name as the binary must be ignored.
-    try FileManager.default.createDirectory(at: localBin.appendingPathComponent("gemini"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: localBin.appendingPathComponent("picnic-mock-cli"), withIntermediateDirectories: true)
     // Non-executable file must be ignored.
-    let nonExec = localBin.appendingPathComponent("codex")
+    let nonExec = localBin.appendingPathComponent("picnic-nonexec-cli")
     try Data("#!/bin/sh\n".utf8).write(to: nonExec)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: nonExec.path)
 
-    for file in [nvmOld.appendingPathComponent("gemini"), nvmNew.appendingPathComponent("gemini"),
+    for file in [nvmOld.appendingPathComponent("picnic-mock-cli"), nvmNew.appendingPathComponent("picnic-mock-cli"),
                  customDir.appendingPathComponent("claude")] {
         try Data("#!/bin/sh\n".utf8).write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
     }
 
-    let foundGemini = CLIExecutable.resolve(command: "gemini", customPath: "", home: home.path)
-    #expect(foundGemini?.path == nvmNew.appendingPathComponent("gemini").path)
+    let foundNodeCLI = CLIExecutable.resolve(command: "picnic-mock-cli", customPath: "", home: home.path)
+    #expect(foundNodeCLI?.path == nvmNew.appendingPathComponent("picnic-mock-cli").path)
 
     let foundCustom = CLIExecutable.resolve(command: "claude",
                                             customPath: customDir.appendingPathComponent("claude").path,
                                             home: home.path)
     #expect(foundCustom?.path == customDir.appendingPathComponent("claude").path)
     #expect(CLIExecutable.resolve(command: "claude", customPath: "relative/claude", home: home.path) == nil)
-    #expect(CLIExecutable.resolve(command: "codex", customPath: "", home: home.path,
+    #expect(CLIExecutable.resolve(command: "picnic-nonexec-cli", customPath: "", home: home.path,
                                   searchDirectories: [localBin.path]) == nil)
 
-    let env = CLIExecutable.childEnvironment(for: nvmNew.appendingPathComponent("gemini"),
+    let env = CLIExecutable.childEnvironment(for: nvmNew.appendingPathComponent("picnic-mock-cli"),
                                              base: ["PATH": "/usr/bin:/bin"])
     let entries = try #require(env["PATH"]).split(separator: ":").map(String.init)
     #expect(entries.first == nvmNew.path)
@@ -340,34 +329,26 @@ func liveSample() async throws {
     await #expect(throws: TranslationError.model) { try await mock(prefix + "\n" + wrong + reply, settings: settings) }
 }
 
-@Test func geminiACPStreamPreambleAndModelCheck() async throws {
-    let geminiScript = """
-    printf '%s\\n' 'Loaded cached credentials.'
-    read -r hello
-    printf '%s\\n' '{"id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}}}}'
-    read -r session
-    printf '%s\\n' '{"id":2,"result":{"sessionId":"ok","models":{"currentModelId":"gemini-2.5-pro","availableModels":[{"modelId":"gemini-2.5-pro","name":"Gemini 2.5 Pro"},{"modelId":"gemini-2.5-flash","name":"Gemini 2.5 Flash"}]}}}'
-    read -r prompt
-    \(update)
-    printf '%s\\n' '{"id":5,"result":{"stopReason":"end_turn"}}'
-    """
-    var settings = TranslationSettings(provider: .gemini)
-    // Default (empty) model works without extra model switching.
-    let defaultPage = try await mock(geminiScript, settings: settings)
-    #expect(defaultPage == .lines([Line(1, .right, "右上", "海だ", "是海")]))
+@Test func agyCatalogStrictFramingAndProviderFallback() async throws {
+    let models = try await mockModels(initialize)
+    #expect(models.map(\.id) == ["gemini-4-neon-low"])
 
-    // Catalog lookup stops at session/new and returns advertised models.
-    let models = try await mockModels(geminiScript, settings: settings)
-    #expect(models.map(\.id) == ["gemini-2.5-pro", "gemini-2.5-flash"])
+    // Non-JSON startup output on stdout is rejected immediately.
+    await #expect(throws: TranslationError.protocolError) {
+        try await mock("printf '%s\\n' 'non-json banner'\n" + initialize)
+    }
 
-    // Matching explicit model succeeds immediately.
-    settings.gemini.modelID = "gemini-2.5-pro"
-    let matchingPage = try await mock(geminiScript, settings: settings)
-    #expect(matchingPage == .lines([Line(1, .right, "右上", "海だ", "是海")]))
+    // Persisted settings referencing an unknown/removed provider fall back to agy without losing other configs.
+    let removedProvider = Data(#"{"provider":"gemini","codex":{"modelID":"gpt-5.4","effort":"low"}}"#.utf8)
+    let decoded = try JSONDecoder().decode(TranslationSettings.self, from: removedProvider)
+    #expect(decoded.provider == .agy)
+    #expect(decoded.codex.modelID == "gpt-5.4" && decoded.codex.effort == "low")
 
-    // Unavailable model stops before sending image.
-    settings.gemini.modelID = "gemini-9-missing"
-    await #expect(throws: TranslationError.model) { try await mock(geminiScript, settings: settings) }
+    // Malformed non-string provider values still fail decoding.
+    let malformedProvider = Data(#"{"provider":123}"#.utf8)
+    #expect(throws: DecodingError.self) {
+        _ = try JSONDecoder().decode(TranslationSettings.self, from: malformedProvider)
+    }
 }
 
 @Test func codexAppServerStreamCatalogAndGuardrails() async throws {
@@ -512,5 +493,5 @@ func liveSample() async throws {
     #expect(settings.label == "Claude · Sonnet · Low")
     #expect(TranslationError.auth.message(for: .claude).contains("claude"))
     #expect(TranslationError.launch.message(for: .codex).contains("codex"))
-    #expect(TranslationError.auth.message(for: .gemini).contains("gemini"))
+    #expect(TranslationError.auth.message(for: .agy).contains("agy"))
 }

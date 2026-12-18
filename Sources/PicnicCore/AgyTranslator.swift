@@ -1,16 +1,13 @@
 import Foundation
 
-/// Runs ACP JSON-RPC 2.0 over stdio for Antigravity CLI (`agy acp`) and Gemini CLI (`gemini --acp`).
-struct ACPTranslator {
-    private let provider: TranslationProvider
+/// Runs ACP JSON-RPC 2.0 over stdio for Antigravity CLI (`agy acp`).
+struct AgyTranslator {
     private let executable: URL?
     private let timeout: Duration
     private let settings: TranslationSettings
     private let readingOrder: ReadingOrder
 
-    init(provider: TranslationProvider, executable: URL?, timeout: Duration,
-         settings: TranslationSettings, readingOrder: ReadingOrder) {
-        self.provider = provider
+    init(executable: URL?, timeout: Duration, settings: TranslationSettings, readingOrder: ReadingOrder) {
         self.executable = executable
         self.timeout = timeout
         self.settings = settings
@@ -36,10 +33,10 @@ struct ACPTranslator {
     private func withSession<T>(_ body: (ACPChannel, String, JSONObject) async throws -> T) async throws -> T {
         try Task.checkCancellation()
         guard let executable else { throw TranslationError.launch }
-        let argv = try settings.arguments(for: provider)
+        let argv = try settings.arguments(for: .agy)
         return try await ProcessStream.withIsolatedDirectory { folder in
             let stream = try ProcessStream(executable, arguments: argv, cwd: folder, timeout: timeout)
-            let channel = ACPChannel(stream: stream, allowStartupPreamble: provider == .gemini)
+            let channel = ACPChannel(stream: stream)
             defer { channel.close() }
             let hello = try await channel.request(1, "initialize", [
                 "protocolVersion": 1,
@@ -76,25 +73,14 @@ struct ACPTranslator {
         return []
     }
 
-    private func configure(channel: ACPChannel, id: String, session: JSONObject) async throws {
-        let config = settings[provider]
-        let modelID = config.trimmedModelID
-        switch provider {
-        case .agy:
-            let available = Self.extractModels(session).map(\.id)
-            guard available.contains(modelID) else { throw TranslationError.model }
-            try await configureAgy(channel: channel, id: id, session: session, config: config)
-        case .gemini:
-            guard !modelID.isEmpty else { return }
-            try await configureGemini(channel: channel, id: id, session: session, modelID: modelID)
-        default:
-            throw TranslationError.parameters
-        }
-    }
-
     /// agy acp exposes family and thinking level separately. Changing family
     /// can reset the level, so re-read both values from the last acknowledgement.
-    private func configureAgy(channel: ACPChannel, id: String, session: JSONObject, config: ProviderConfig) async throws {
+    private func configure(channel: ACPChannel, id: String, session: JSONObject) async throws {
+        let config = settings.agy
+        let modelID = config.trimmedModelID
+        let available = Self.extractModels(session).map(\.id)
+        guard available.contains(modelID) else { throw TranslationError.model }
+
         var options = session["configOptions"] as? [JSONObject] ?? []
         var targets = [("model", config.agyFamily)]
         if let level = config.agyEffort { targets.append(("thought_level", level)) }
@@ -109,35 +95,6 @@ struct ACPTranslator {
             options = updated
         }
         guard targets.allSatisfy({ current($0.0) == $0.1 }) else { throw TranslationError.model }
-    }
-
-    /// gemini --acp receives `--model` on argv; confirm the active session agrees when metadata is advertised.
-    private func configureGemini(channel: ACPChannel, id: String, session: JSONObject, modelID: String) async throws {
-        let models = session["models"] as? JSONObject
-        let currentModel = models?["currentModelId"] as? String
-        if currentModel == modelID { return }
-        let available = Self.extractModels(session).map(\.id)
-        if !available.isEmpty {
-            guard available.contains(modelID) else { throw TranslationError.model }
-        }
-        if let options = session["configOptions"] as? [JSONObject],
-           let modelOption = options.first(where: { $0["id"] as? String == "model" }) {
-            if modelOption["currentValue"] as? String == modelID { return }
-            let result = try await channel.request(3, "session/set_config_option",
-                                                   ["sessionId": id, "configId": "model", "value": modelID])
-            let updated = result["configOptions"] as? [JSONObject] ?? []
-            guard updated.first(where: { $0["id"] as? String == "model" })?["currentValue"] as? String == modelID
-            else { throw TranslationError.model }
-            return
-        }
-        if currentModel != nil {
-            // Session explicitly reported a different model than requested; switch via ACP or stop before sending.
-            do {
-                _ = try await channel.request(3, "session/set_model", ["sessionId": id, "modelId": modelID])
-            } catch {
-                throw TranslationError.model
-            }
-        }
     }
 
     private func prompt(channel: ACPChannel, id: String, png: Data, region: Region,
@@ -167,12 +124,10 @@ struct ACPTranslator {
 
 private final class ACPChannel {
     private let stream: ProcessStream
-    private var allowStartupPreamble: Bool
     private var activeSession: String?
 
-    init(stream: ProcessStream, allowStartupPreamble: Bool) {
+    init(stream: ProcessStream) {
         self.stream = stream
-        self.allowStartupPreamble = allowStartupPreamble
     }
 
     func close() {
@@ -187,8 +142,7 @@ private final class ACPChannel {
         try await stream.send(["id": id, "method": method, "params": params], jsonRPC: true)
         activeSession = method == "session/prompt" ? params["sessionId"] as? String : nil
         while true {
-            let message = try await stream.receiveJSON(skipPreamble: allowStartupPreamble)
-            allowStartupPreamble = false
+            let message = try await stream.receiveJSON()
             if let call = message["method"] as? String {
                 if let requestID = message["id"], !(requestID is NSNull) {
                     // Never advertise or grant filesystem, terminal or permission capabilities.
