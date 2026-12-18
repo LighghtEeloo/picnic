@@ -14,14 +14,26 @@ public struct ModelOption: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-public struct ModelPreset: Equatable, Sendable, Identifiable {
-    public var id: String { modelID }
+/// One entry of the settings model picker, with the thinking levels it accepts.
+/// For agy, `id` is the model family; the level travels as the suffix of the stored model ID.
+public struct ModelChoice: Equatable, Sendable, Identifiable {
+    /// Empty for the account default of Codex and Claude Code.
+    public let id: String
     public let label: String
-    public let modelID: String
+    /// Accepted levels in the provider's order. The account default is offered separately.
+    public let efforts: [String]
+}
 
-    public init(_ label: String, _ modelID: String) {
-        self.label = label
-        self.modelID = modelID
+/// Why a model selection cannot be saved against the catalog a CLI reported.
+public enum ModelIssue: Equatable, Sendable {
+    case unavailable
+    case unsupportedEffort
+
+    public var message: String {
+        switch self {
+        case .unavailable: "当前账号不提供此模型，请从列表中选择。"
+        case .unsupportedEffort: "所选模型不支持当前思考档位，请重新选择。"
+        }
     }
 }
 
@@ -70,27 +82,74 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
         }
     }
 
-    public var presets: [ModelPreset] {
+    /// Codex and Claude Code can leave model and level to the account; agy sessions need both.
+    public var hasAccountDefault: Bool { self != .agy }
+
+    private var accountDefault: ModelChoice { ModelChoice(id: "", label: "账号默认", efforts: effortLevels) }
+
+    /// Choices offered until a catalog is read. They are advisory: only a catalog rejects an ID.
+    public var presets: [ModelChoice] {
         switch self {
-        case .agy: [ModelPreset("Neon", "gemini-4-neon"), ModelPreset("Hydrogen", "gemini-4-hydrogen")]
-        case .codex: [ModelPreset("默认", ""), ModelPreset("gpt-5.4", "gpt-5.4"), ModelPreset("gpt-5.4-mini", "gpt-5.4-mini")]
-        case .claude: [ModelPreset("默认", ""), ModelPreset("Sonnet", "sonnet"), ModelPreset("Opus", "opus"), ModelPreset("Haiku", "haiku")]
+        case .agy:
+            ["gemini-4-neon", "gemini-4-hydrogen"].map {
+                ModelChoice(id: $0, label: Self.agyFamilyName($0), efforts: effortLevels)
+            }
+        case .codex:
+            [accountDefault] + ["gpt-5.4", "gpt-5.4-mini"].map { ModelChoice(id: $0, label: $0, efforts: effortLevels) }
+        case .claude:
+            [accountDefault] + ["sonnet", "opus", "haiku"].map {
+                ModelChoice(id: $0, label: $0.capitalized, efforts: effortLevels)
+            }
         }
+    }
+
+    /// Choices from a CLI catalog. agy IDs that differ only in their level suffix fold into one family,
+    /// and levels outside `effortLevels` are dropped because the command line would reject them.
+    public func choices(from catalog: [ModelOption]) -> [ModelChoice] {
+        switch self {
+        case .agy:
+            let split = catalog.map { ProviderConfig(modelID: $0.id) }.map { ($0.agyFamily, $0.agyEffort) }
+            let families = split.map(\.0).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            return families.map { family in
+                let levels = split.filter { $0.0 == family }.compactMap(\.1)
+                return ModelChoice(id: family, label: Self.agyFamilyName(family),
+                                   efforts: effortLevels.filter(levels.contains))
+            }
+        case .codex, .claude:
+            return [accountDefault] + catalog.map { option in
+                let name = option.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? option.id
+                let efforts = option.supportedEfforts.isEmpty
+                    ? effortLevels : effortLevels.filter(option.supportedEfforts.contains)
+                return ModelChoice(id: option.id, label: name, efforts: efforts)
+            }
+        }
+    }
+
+    /// Levels the effort control offers, led by the account default (`""`) where the provider has one
+    /// or the model has no levels. A custom ID (`nil`) offers every level the provider accepts.
+    public func effortOptions(for choice: ModelChoice?) -> [String] {
+        let levels = choice?.efforts ?? effortLevels
+        return hasAccountDefault || levels.isEmpty ? [""] + levels : levels
+    }
+
+    /// Short name of an agy model family, such as `Neon` for `gemini-4-neon`.
+    public static func agyFamilyName(_ family: String) -> String {
+        family.replacingOccurrences(of: "gemini-4-", with: "").capitalized
     }
 
     public var modelPlaceholder: String {
         switch self {
-        case .agy: "gemini-4-neon-low"
-        case .codex: "留空使用 Codex 账号默认模型"
-        case .claude: "留空使用 Claude Code 默认模型（如 sonnet、opus）"
+        case .agy: "完整 ID，例如 gemini-4-neon-low"
+        case .codex: "模型 ID，例如 gpt-5.4"
+        case .claude: "别名或完整模型 ID，例如 sonnet"
         }
     }
 
     public var modelHelp: String {
         switch self {
-        case .agy: "默认 Neon · Low。可试 Hydrogen 或手填完整 ID。模型和档位由 ACP 会话设置，不会自动换档。"
-        case .codex: "留空使用账号默认模型与档位，或从可用模型中选择。通过 codex app-server 逐句流式返回，禁用工具与联网搜索。"
-        case .claude: "留空使用账号默认模型与档位，或填别名（sonnet / opus / haiku）及完整 ID。禁用所有内置工具、MCP 与会话保存。"
+        case .agy: "模型和档位由 ACP 会话设置，不会自动换档。读取可用模型只建空会话，不发送书页。"
+        case .codex: "「账号默认」沿用 Codex 的默认模型与档位。经 codex app-server 逐句流式返回，禁用工具与联网搜索。"
+        case .claude: "「账号默认」沿用 Claude Code 的默认模型与档位，其他模型可选「自定义」填写。禁用所有内置工具、MCP 与会话保存。"
         }
     }
 
@@ -234,6 +293,38 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         self[provider] = .defaults(for: provider)
     }
 
+    /// The model the picker shows for the active provider; for agy, the family without its level suffix.
+    public var pickedModel: String { provider == .agy ? active.agyFamily : active.trimmedModelID }
+
+    public var pickedEffort: String { provider == .agy ? active.agyEffort ?? "" : active.effort }
+
+    /// Selects a model and keeps the current level when the model accepts it. Otherwise falls back to the
+    /// first offered level: the account default, or for agy the lowest level, never a pricier one.
+    public mutating func pick(_ choice: ModelChoice) {
+        let options = provider.effortOptions(for: choice)
+        let effort = options.contains(pickedEffort) ? pickedEffort : options[0]
+        switch provider {
+        case .agy:
+            active.modelID = effort.isEmpty ? choice.id : choice.id + "-" + effort
+        case .codex, .claude:
+            active.modelID = choice.id
+            active.effort = effort
+        }
+    }
+
+    public mutating func pick(effort: String) {
+        switch provider {
+        case .agy: active.modelID = effort.isEmpty ? active.agyFamily : active.agyFamily + "-" + effort
+        case .codex, .claude: active.effort = effort
+        }
+    }
+
+    /// Checks the active selection against the choices a CLI catalog reported.
+    public func issue(in catalog: [ModelChoice]) -> ModelIssue? {
+        guard let choice = catalog.first(where: { $0.id == pickedModel }) else { return .unavailable }
+        return provider.effortOptions(for: choice).contains(pickedEffort) ? nil : .unsupportedEffort
+    }
+
     /// Migrates pre-multi-provider `agySettings` payloads without discarding user preferences.
     public static func decodeLegacyAgy(_ data: Data) -> TranslationSettings? {
         struct LegacyAgy: Decodable {
@@ -254,7 +345,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         let config = active
         switch provider {
         case .agy:
-            let name = config.agyFamily.replacingOccurrences(of: "gemini-4-", with: "").capitalized
+            let name = TranslationProvider.agyFamilyName(config.agyFamily)
             let level = config.agyEffort.map(TranslationProvider.effortLabel)
             let model = [name, level].compactMap { $0 }.joined(separator: " · ")
             return "agy · " + model

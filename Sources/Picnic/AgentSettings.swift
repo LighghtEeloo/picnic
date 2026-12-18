@@ -5,13 +5,35 @@ import PicnicCore
 struct AgentSettings: View {
     let reader: Reader
     @State private var draft: TranslationSettings
-    @State private var catalog = [ModelOption]()
-    @State private var lookup: Task<Void, Never>?
-    @State private var failure: String?
+    @State private var lookups = [TranslationProvider: CatalogLookup]()
+    @State private var customizing = false
+    @FocusState private var editingModel: Bool
 
     init(reader: Reader) {
         self.reader = reader
         _draft = State(initialValue: reader.settings)
+    }
+
+    /// The executable and flags a catalog was read with; editing either makes the catalog stale.
+    private struct CatalogSource: Equatable {
+        let executablePath: String
+        let flags: String
+    }
+
+    /// A catalog read for one provider. It survives switching providers while its source stays unchanged.
+    private struct CatalogLookup {
+        enum State {
+            case loading(Task<Void, Never>)
+            case loaded([ModelChoice])
+            case failed(String)
+        }
+        let source: CatalogSource
+        var state: State
+    }
+
+    private enum ModelItem: Hashable {
+        case choice(String)
+        case custom
     }
 
     private var provider: TranslationProvider { draft.provider }
@@ -19,38 +41,49 @@ struct AgentSettings: View {
     private var argv: [String]? { try? draft.arguments() }
     private var resolvedBinary: URL? { draft.resolvedExecutable() }
 
-    private var unavailable: Bool {
-        let model = active.trimmedModelID
-        guard !catalog.isEmpty, !model.isEmpty else { return false }
-        return !catalog.contains { $0.id == model }
+    private var catalogSource: CatalogSource {
+        CatalogSource(executablePath: active.executablePath, flags: active.flags)
     }
 
-    private var unsupportedEffort: Bool {
-        guard provider == .codex, !active.effort.isEmpty, !catalog.isEmpty else { return false }
-        let model = active.trimmedModelID
-        guard !model.isEmpty, let entry = catalog.first(where: { $0.id == model }),
-              !entry.supportedEfforts.isEmpty else { return false }
-        return !entry.supportedEfforts.contains(active.effort)
+    private var catalogState: CatalogLookup.State? {
+        lookups[provider].flatMap { $0.source == catalogSource ? $0.state : nil }
     }
 
-    private var modelBinding: Binding<String> {
-        Binding(get: { draft.active.modelID }, set: { draft.active.modelID = $0 })
+    private var catalog: [ModelChoice]? {
+        if case let .loaded(choices) = catalogState { choices } else { nil }
+    }
+
+    private var loading: Bool {
+        if case .loading = catalogState { true } else { false }
+    }
+
+    private var choices: [ModelChoice] { catalog ?? provider.presets }
+    private var matchedChoice: ModelChoice? { choices.first { $0.id == draft.pickedModel } }
+    private var issue: ModelIssue? { catalog.flatMap(draft.issue(in:)) }
+
+    private var modelProblem: String? {
+        if case let .failed(message) = catalogState { return message }
+        return issue?.message
+    }
+
+    private var modelItem: Binding<ModelItem> {
+        Binding(
+            get: { customizing ? .custom : matchedChoice.map { .choice($0.id) } ?? .custom },
+            set: { item in
+                switch item {
+                case .custom:
+                    customizing = true
+                    editingModel = true
+                case let .choice(id):
+                    customizing = false
+                    if let choice = choices.first(where: { $0.id == id }) { draft.pick(choice) }
+                }
+            }
+        )
     }
 
     private var effortBinding: Binding<String> {
-        Binding(get: { draft.active.effort }, set: { draft.active.effort = $0 })
-    }
-
-    private var flagsBinding: Binding<String> {
-        Binding(get: { draft.active.flags }, set: { draft.active.flags = $0 })
-    }
-
-    private var executableBinding: Binding<String> {
-        Binding(get: { draft.active.executablePath }, set: { draft.active.executablePath = $0 })
-    }
-
-    private var timeoutBinding: Binding<Int> {
-        Binding(get: { draft.active.timeoutSeconds }, set: { draft.active.timeoutSeconds = $0 })
+        Binding(get: { draft.pickedEffort }, set: { draft.pick(effort: $0) })
     }
 
     var body: some View {
@@ -66,69 +99,38 @@ struct AgentSettings: View {
                 }
             }
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: .infinity)
-            .onChange(of: draft.provider) { resetLookup() }
+            .onChange(of: draft.provider) { customizing = false }
 
             Divider()
 
-            HStack {
-                Text("模型与档位").font(.headline)
-                Spacer()
-                if provider.supportsModelCatalog {
-                    if lookup != nil { ProgressView().controlSize(.small) }
-                    Button { fetchModels() } label: {
-                        Label("读取可用模型", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(lookup != nil)
-                    .help("仅打开空会话读取 \(provider.displayName) 的可用模型，不发送书页或翻译请求")
+            Text("模型与档位").font(.headline)
+            modelRow
+            effortRow
+            VStack(alignment: .leading, spacing: 4) {
+                if let modelProblem {
+                    Text(modelProblem).foregroundStyle(Color.persimmon)
+                } else if let catalog {
+                    let count = catalog.filter { !$0.id.isEmpty }.count
+                    Text("已从 \(provider.displayName) 读取 \(count) 个可用模型，列表外的模型不能保存。")
+                        .foregroundStyle(Color.muted)
                 }
+                Text(provider.modelHelp).foregroundStyle(Color.muted)
             }
-
-            presetAndEffortRow
-
-            HStack {
-                Text("模型 ID").frame(width: 76, alignment: .leading)
-                TextField(provider.modelPlaceholder, text: modelBinding).font(.body.monospaced())
-                if !catalog.isEmpty {
-                    Menu("可用模型（\(catalog.count)）") {
-                        if provider != .agy {
-                            Button("账号默认") { draft.active.modelID = "" }
-                            Divider()
-                        }
-                        ForEach(catalog) { option in
-                            let title = if let name = option.displayName, !name.isEmpty, name != option.id {
-                                "\(option.id)  ·  \(name)"
-                            } else {
-                                option.id
-                            }
-                            Button(title) {
-                                draft.active.modelID = option.id
-                                if provider == .codex, !draft.active.effort.isEmpty,
-                                   !option.supportedEfforts.isEmpty,
-                                   !option.supportedEfforts.contains(draft.active.effort) {
-                                    draft.active.effort = ""
-                                }
-                            }
-                        }
-                    }.fixedSize()
-                }
-            }
-            Text(provider.modelHelp)
-                .font(.callout).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
 
             Divider()
 
             HStack {
                 Text("可执行文件与参数").font(.headline)
                 Spacer()
-                Stepper("超时  \(active.timeoutSeconds) 秒", value: timeoutBinding, in: 15...300, step: 15)
+                Stepper("超时  \(active.timeoutSeconds) 秒", value: $draft.active.timeoutSeconds, in: 15...300, step: 15)
                     .fixedSize()
             }
 
             HStack {
                 Text("可执行文件").frame(width: 76, alignment: .leading)
-                TextField("留空自动查找 \(provider.command)", text: executableBinding)
+                TextField("留空自动查找 \(provider.command)", text: $draft.active.executablePath)
                     .font(.body.monospaced())
-                    .onChange(of: active.executablePath) { resetLookup() }
                 Button("选择…") { chooseExecutable() }
             }
 
@@ -147,86 +149,89 @@ struct AgentSettings: View {
 
             HStack {
                 Text("额外参数").frame(width: 76, alignment: .leading)
-                TextField(provider.flagsPlaceholder, text: flagsBinding)
+                TextField(provider.flagsPlaceholder, text: $draft.active.flags)
                     .font(.body.monospaced())
-                    .onChange(of: active.flags) { resetLookup() }
             }
             Text(provider.flagsHelp)
                 .font(.callout).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
 
             commandPreview
 
-            if let failure {
-                Text(failure).foregroundStyle(Color.persimmon)
-            } else if unavailable {
-                Text("当前会话不提供此模型 ID，请从可用模型中选择。").foregroundStyle(Color.persimmon)
-            } else if unsupportedEffort {
-                Text("当前所选模型不支持该思考档位，请改为「默认」或其他档位。").foregroundStyle(Color.persimmon)
-            }
-
             HStack {
                 Button("恢复默认") {
                     draft.resetActive()
-                    resetLookup()
+                    customizing = false
                 }
                 Spacer()
                 Button("取消") { reader.sheet = nil }.keyboardShortcut(.cancelAction)
                 Button("保存") { reader.saveSettings(draft) }
                     .buttonStyle(ActionStyle(primary: true))
-                    .disabled(argv == nil || unavailable || unsupportedEffort || lookup != nil)
+                    .disabled(argv == nil || issue != nil || loading)
             }
         }
         .padding(26).frame(width: 640)
-        .onDisappear { lookup?.cancel() }
-    }
-
-    @ViewBuilder
-    private var presetAndEffortRow: some View {
-        switch provider {
-        case .agy:
-            HStack(spacing: 10) {
-                ForEach(provider.presets) { preset in
-                    Button(preset.label) {
-                        draft.active.modelID = preset.modelID + "-" + (active.agyEffort ?? "low")
-                    }
-                    .buttonStyle(ActionStyle(primary: active.agyFamily == preset.modelID))
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Color.desk))
-                }
-                Spacer()
-                Picker("思考档位", selection: Binding(
-                    get: { active.agyEffort ?? "" },
-                    set: { draft.active.modelID = active.agyFamily + "-" + $0 }
-                )) {
-                    ForEach(TranslationProvider.agy.effortLevels, id: \.self) { level in
-                        Text(TranslationProvider.effortLabel(level)).tag(level)
-                    }
-                    if active.agyEffort == nil { Text("无").tag("") }
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 288)
-                .disabled(active.agyEffort == nil)
-            }
-        case .codex, .claude:
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(provider.presets) { preset in
-                        Button(preset.label) { draft.active.modelID = preset.modelID }
-                            .buttonStyle(ActionStyle(primary: active.trimmedModelID == preset.modelID))
-                            .background(RoundedRectangle(cornerRadius: 9).fill(Color.desk))
-                    }
-                    Spacer()
-                }
-                HStack {
-                    Text("思考档位").frame(width: 76, alignment: .leading)
-                    Picker("思考档位", selection: effortBinding) {
-                        Text("默认").tag("")
-                        ForEach(provider.effortLevels, id: \.self) { level in
-                            Text(TranslationProvider.effortLabel(level)).tag(level)
-                        }
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
-                }
+        .onDisappear {
+            for lookup in lookups.values {
+                if case let .loading(task) = lookup.state { task.cancel() }
             }
         }
+    }
+
+    /// One picker for every way to name a model: the account default, the listed models, or a custom ID.
+    private var modelRow: some View {
+        HStack(spacing: 8) {
+            Text("模型").frame(width: 76, alignment: .leading)
+            Picker("模型", selection: modelItem) {
+                ForEach(choices) { choice in
+                    Text(title(of: choice)).tag(ModelItem.choice(choice.id))
+                }
+                Divider()
+                Text("自定义…").tag(ModelItem.custom)
+            }
+            .pickerStyle(.menu).labelsHidden().fixedSize()
+            if modelItem.wrappedValue == .custom {
+                TextField(provider.modelPlaceholder, text: $draft.active.modelID)
+                    .font(.body.monospaced()).focused($editingModel)
+            } else {
+                Spacer()
+            }
+            if provider.supportsModelCatalog {
+                Button { fetchModels() } label: {
+                    if loading {
+                        ProgressView().controlSize(.small).frame(width: 16, height: 16)
+                    } else {
+                        Image(systemName: "arrow.clockwise").frame(width: 16, height: 16)
+                    }
+                }
+                .disabled(loading)
+                .help("读取可用模型：仅打开空会话读取 \(provider.displayName) 的模型列表，不发送书页或翻译请求")
+            }
+        }
+    }
+
+    private var effortRow: some View {
+        let options = provider.effortOptions(for: matchedChoice)
+        return HStack(spacing: 8) {
+            Text("思考档位").frame(width: 76, alignment: .leading)
+            if options == [""] {
+                Text("此模型不分思考档位").foregroundStyle(Color.muted)
+            } else {
+                Picker("思考档位", selection: effortBinding) {
+                    ForEach(options, id: \.self) { level in
+                        Text(TranslationProvider.effortLabel(level)).tag(level)
+                    }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            Spacer()
+        }
+    }
+
+    private func title(of choice: ModelChoice) -> String {
+        guard !choice.id.isEmpty, choice.label.caseInsensitiveCompare(choice.id) != .orderedSame else {
+            return choice.label
+        }
+        return "\(choice.label)  ·  \(choice.id)"
     }
 
     private var commandPreview: some View {
@@ -273,13 +278,6 @@ struct AgentSettings: View {
         }
     }
 
-    private func resetLookup() {
-        catalog = []
-        failure = nil
-        lookup?.cancel()
-        lookup = nil
-    }
-
     private func chooseExecutable() {
         let panel = NSOpenPanel()
         panel.title = "选择 \(provider.displayName) 可执行文件"
@@ -294,30 +292,30 @@ struct AgentSettings: View {
         }
         if panel.runModal() == .OK, let url = panel.url {
             draft.active.executablePath = url.path
-            resetLookup()
         }
     }
 
     private func fetchModels() {
-        guard provider.supportsModelCatalog else { return }
-        failure = nil
+        guard provider.supportsModelCatalog, !loading else { return }
+        let selected = provider
+        let source = catalogSource
         var query = draft
         // Let a user recover from an invalid hand-typed model or effort by opening the catalog.
-        query.active.modelID = ProviderConfig.defaults(for: provider).modelID
+        query.active.modelID = ProviderConfig.defaults(for: selected).modelID
         query.active.effort = ""
         query.active.timeoutSeconds = 20
-        let selected = provider
         let agent = AgentTranslator(settings: query)
-        lookup = Task {
+        if case let .loading(previous) = lookups[selected]?.state { previous.cancel() }
+        let task = Task {
+            let state: CatalogLookup.State
             do {
-                let models = try await agent.availableModels()
-                guard !Task.isCancelled else { return }
-                catalog = models
+                state = .loaded(selected.choices(from: try await agent.availableModels()))
             } catch {
-                guard !Task.isCancelled else { return }
-                failure = (error as? TranslationError)?.message(for: selected) ?? "无法读取可用模型。"
+                state = .failed((error as? TranslationError)?.message(for: selected) ?? "无法读取可用模型。")
             }
-            lookup = nil
+            guard !Task.isCancelled else { return }
+            lookups[selected] = CatalogLookup(source: source, state: state)
         }
+        lookups[selected] = CatalogLookup(source: source, state: .loading(task))
     }
 }

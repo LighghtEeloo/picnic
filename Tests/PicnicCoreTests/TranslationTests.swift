@@ -261,6 +261,75 @@ func liveSample() async throws {
     }
 }
 
+@Test func modelPickerChoicesAndFallbacks() {
+    // agy folds level suffixes into families and offers only the reported levels.
+    let agyCatalog = TranslationProvider.agy.choices(from: [
+        ModelOption(id: "gemini-4-neon-low"), ModelOption(id: "gemini-4-neon-high"),
+        ModelOption(id: "gemini-4-hydrogen-medium"), ModelOption(id: "carbon")
+    ])
+    #expect(agyCatalog.map(\.id) == ["gemini-4-neon", "gemini-4-hydrogen", "carbon"])
+    #expect(agyCatalog.map(\.label) == ["Neon", "Hydrogen", "Carbon"])
+    #expect(agyCatalog.map(\.efforts) == [["low", "high"], ["medium"], []])
+    #expect(TranslationProvider.agy.effortOptions(for: agyCatalog[0]) == ["low", "high"])
+    #expect(TranslationProvider.agy.effortOptions(for: agyCatalog[2]) == [""])
+    #expect(TranslationProvider.agy.effortOptions(for: nil) == TranslationProvider.agy.effortLevels)
+    #expect(TranslationProvider.agy.presets.map(\.id) == ["gemini-4-neon", "gemini-4-hydrogen"])
+
+    var settings = TranslationSettings()
+    #expect(settings.pickedModel == "gemini-4-neon" && settings.pickedEffort == "low")
+    #expect(settings.issue(in: agyCatalog) == nil)
+    // A family without the current level falls back to its lowest level, never a pricier one.
+    settings.pick(agyCatalog[1])
+    #expect(settings.agy.modelID == "gemini-4-hydrogen-medium")
+    settings.pick(agyCatalog[0])
+    #expect(settings.agy.modelID == "gemini-4-neon-low")
+    settings.pick(effort: "high")
+    #expect(settings.agy.modelID == "gemini-4-neon-high")
+    settings.pick(agyCatalog[2])
+    #expect(settings.agy.modelID == "carbon" && settings.issue(in: agyCatalog) == nil)
+    settings.agy.modelID = "custom-model"
+    settings.pick(effort: "xhigh")
+    #expect(settings.agy.modelID == "custom-model-xhigh")
+    for (id, expected) in [("gemini-4-hydrogen-high", ModelIssue.unsupportedEffort),
+                           ("gemini-4-neon", .unsupportedEffort), ("carbon-low", .unsupportedEffort),
+                           ("gemini-4-argon-low", .unavailable), ("custom-model-xhigh", .unavailable)] {
+        settings.agy.modelID = id
+        #expect(settings.issue(in: agyCatalog) == expected)
+    }
+
+    // Codex keeps the account default first and drops levels the command line would reject.
+    let codexCatalog = TranslationProvider.codex.choices(from: [
+        ModelOption(id: "gpt-5.4", displayName: "GPT-5.4", supportedEfforts: ["minimal", "low", "medium", "high"]),
+        ModelOption(id: "gpt-5.4-mini", displayName: "", supportedEfforts: [])
+    ])
+    #expect(codexCatalog.map(\.id) == ["", "gpt-5.4", "gpt-5.4-mini"])
+    #expect(codexCatalog.map(\.label) == ["账号默认", "GPT-5.4", "gpt-5.4-mini"])
+    #expect(TranslationProvider.codex.effortOptions(for: codexCatalog[1]) == ["", "low", "medium", "high"])
+    #expect(TranslationProvider.codex.effortOptions(for: codexCatalog[2]) == ["", "low", "medium", "high", "xhigh"])
+
+    settings.provider = .codex
+    settings.codex.effort = "xhigh"
+    #expect(settings.issue(in: codexCatalog) == nil)
+    // An unsupported level returns to the account default rather than another level.
+    settings.pick(codexCatalog[1])
+    #expect(settings.codex.modelID == "gpt-5.4" && settings.codex.effort == "")
+    settings.pick(effort: "high")
+    settings.pick(codexCatalog[2])
+    #expect(settings.codex.modelID == "gpt-5.4-mini" && settings.codex.effort == "high")
+    settings.pick(codexCatalog[0])
+    #expect(settings.codex.modelID == "" && settings.codex.effort == "high")
+    settings.codex.modelID = "gpt-5.4"
+    settings.codex.effort = "xhigh"
+    #expect(settings.issue(in: codexCatalog) == .unsupportedEffort)
+    settings.codex.modelID = "gpt-9"
+    settings.codex.effort = ""
+    #expect(settings.issue(in: codexCatalog) == .unavailable)
+
+    // Claude Code has no catalog; its presets offer every level after the account default.
+    #expect(TranslationProvider.claude.presets.map(\.label) == ["账号默认", "Sonnet", "Opus", "Haiku"])
+    #expect(TranslationProvider.claude.effortOptions(for: nil) == ["", "low", "medium", "high", "xhigh", "max"])
+}
+
 @Test func executableDiscoveryAndEnvironment() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

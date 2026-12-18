@@ -145,7 +145,9 @@ E 和「阅读」菜单共用 `pageReadingCommand`，只在主阅读窗口有可
 
 `TranslationSettings` 按服务分别保存 `modelID`、`effort`、`flags`、`executablePath` 与 `timeoutSeconds`，存在 `translationSettings` 偏好项中；旧版 `agySettings` 自动迁移到 `agy` 配置，缺少的新增字段使用默认值。
 Antigravity 默认 `gemini-4-neon-low`，在 `session/prompt` 前核对 `configOptions`；Codex 与 Claude Code 默认留空，由各 CLI 使用账号默认模型。
-Antigravity 与 Codex 支持不发图读取可用模型列表；Claude Code CLI 未提供离线目录查询，由设置页提供常用快捷项与手填模型 ID。
+Antigravity 与 Codex 支持不发图读取可用模型列表；Claude Code CLI 未提供离线目录查询，由设置页提供常用别名与自定义模型 ID。
+设置页把常用模型或读到的目录整理为 `ModelChoice`：Antigravity 按档位后缀合并为模型族，档位只保留所选模型支持且命令行接受的值。
+目录按服务缓存在设置页内，并记下读取时的可执行文件与参数，改动其一即失效。读到目录后，列表外的模型或档位不能保存。
 
 可执行文件未手填时，按固定安全目录顺序查找（Homebrew、`/usr/local/bin`、`~/.local/bin`、Nix profile、常见 npm/volta/asdf/mise/pnpm/bun/nvm/fnm 目录），不执行 shell 探测。
 手填路径仅接受绝对路径或 `~/...`，拒绝相对路径、路径穿越段与控制字符。启动子进程时把所选可执行文件所在目录及 Homebrew 路径前置到子进程 `PATH`，避免从访达启动时 `#!/usr/bin/env node` 脚本找不到 `node`。
