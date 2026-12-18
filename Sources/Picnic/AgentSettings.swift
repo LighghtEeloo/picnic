@@ -6,21 +6,21 @@ struct AgentSettings: View {
     let reader: Reader
     @State private var draft: TranslationSettings
     @State private var lookups = [TranslationProvider: CatalogLookup]()
+    /// Catalogs saved by earlier reads. They only suggest choices; see `ModelCatalog`.
+    @State private var saved: [TranslationProvider: ModelCatalog]
     @State private var customizing = false
     @FocusState private var editingModel: Bool
 
     init(reader: Reader) {
         self.reader = reader
         _draft = State(initialValue: reader.settings)
+        _saved = State(initialValue: Dictionary(uniqueKeysWithValues: TranslationProvider.allCases.compactMap { item in
+            reader.catalogs.load(item).map { (item, $0) }
+        }))
     }
 
-    /// The executable and flags a catalog was read with; editing either makes the catalog stale.
-    private struct CatalogSource: Equatable {
-        let executablePath: String
-        let flags: String
-    }
-
-    /// A catalog read for one provider. It survives switching providers while its source stays unchanged.
+    /// A catalog read for one provider in this window. It survives switching providers
+    /// while its source stays unchanged, and it alone decides which models can be saved.
     private struct CatalogLookup {
         enum State {
             case loading(Task<Void, Never>)
@@ -41,12 +41,12 @@ struct AgentSettings: View {
     private var argv: [String]? { try? draft.arguments() }
     private var resolvedBinary: URL? { draft.resolvedExecutable() }
 
-    private var catalogSource: CatalogSource {
-        CatalogSource(executablePath: active.executablePath, flags: active.flags)
+    private var catalogState: CatalogLookup.State? {
+        lookups[provider].flatMap { $0.source == active.catalogSource ? $0.state : nil }
     }
 
-    private var catalogState: CatalogLookup.State? {
-        lookups[provider].flatMap { $0.source == catalogSource ? $0.state : nil }
+    private var remembered: ModelCatalog? {
+        saved[provider].flatMap { $0.source == active.catalogSource ? $0 : nil }
     }
 
     private var catalog: [ModelChoice]? {
@@ -57,7 +57,7 @@ struct AgentSettings: View {
         if case .loading = catalogState { true } else { false }
     }
 
-    private var choices: [ModelChoice] { catalog ?? provider.presets }
+    private var choices: [ModelChoice] { catalog ?? provider.choices(from: remembered?.models ?? []) }
     private var matchedChoice: ModelChoice? { choices.first { $0.id == draft.pickedModel } }
     private var issue: ModelIssue? { catalog.flatMap(draft.issue(in:)) }
 
@@ -112,6 +112,10 @@ struct AgentSettings: View {
                 } else if let catalog {
                     let count = catalog.filter { !$0.id.isEmpty }.count
                     Text("已从 \(provider.displayName) 读取 \(count) 个可用模型，列表外的模型不能保存。")
+                        .foregroundStyle(Color.muted)
+                } else if let remembered {
+                    let time = remembered.readAt.formatted(date: .abbreviated, time: .shortened)
+                    Text("列表来自 \(time) 的读取，仅供挑选；点 ↻ 重新读取后才核对所选模型。")
                         .foregroundStyle(Color.muted)
                 }
                 Text(provider.modelHelp).foregroundStyle(Color.muted)
@@ -214,7 +218,7 @@ struct AgentSettings: View {
         return HStack(spacing: 8) {
             Text("思考档位").frame(width: 76, alignment: .leading)
             if options == [""] {
-                Text("此模型不分思考档位").foregroundStyle(Color.muted)
+                Text(matchedChoice?.id == "" ? "档位随账号默认" : "此模型不分思考档位").foregroundStyle(Color.muted)
             } else {
                 Picker("思考档位", selection: effortBinding) {
                     ForEach(options, id: \.self) { level in
@@ -266,7 +270,7 @@ struct AgentSettings: View {
         let model = active.trimmedModelID
         switch provider {
         case .agy:
-            return "ACP  →  " + model
+            return "ACP  →  " + (model.isEmpty ? "默认模型  ·  默认档位" : model)
         case .codex:
             let m = model.isEmpty ? "默认模型" : model
             let e = active.effort.isEmpty ? "默认档位" : TranslationProvider.effortLabel(active.effort)
@@ -298,23 +302,28 @@ struct AgentSettings: View {
     private func fetchModels() {
         guard provider.supportsModelCatalog, !loading else { return }
         let selected = provider
-        let source = catalogSource
+        let source = active.catalogSource
+        let store = reader.catalogs
         var query = draft
         // Let a user recover from an invalid hand-typed model or effort by opening the catalog.
-        query.active.modelID = ProviderConfig.defaults(for: selected).modelID
+        query.active.modelID = ""
         query.active.effort = ""
         query.active.timeoutSeconds = 20
         let agent = AgentTranslator(settings: query)
         if case let .loading(previous) = lookups[selected]?.state { previous.cancel() }
         let task = Task {
             let state: CatalogLookup.State
+            var models = [ModelOption]()
             do {
-                state = .loaded(selected.choices(from: try await agent.availableModels()))
+                models = try await agent.availableModels()
+                state = .loaded(selected.choices(from: models))
             } catch {
                 state = .failed((error as? TranslationError)?.message(for: selected) ?? "无法读取可用模型。")
             }
             guard !Task.isCancelled else { return }
             lookups[selected] = CatalogLookup(source: source, state: state)
+            // A cache that cannot be written only means the next window starts without this list.
+            if !models.isEmpty { try? store.save(models, from: source, for: selected) }
         }
         lookups[selected] = CatalogLookup(source: source, state: .loading(task))
     }

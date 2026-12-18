@@ -79,7 +79,9 @@ struct PreferenceTests {
                 "confirmedCamera": "new", "cameraTurns": ["new": 4, "other": -1]
             ], forName: current)
             let legacyAgent = Data(#"{"modelID":"gemini-4-neon-low","flags":"--stdio","timeoutSeconds":90}"#.utf8)
+            // Migration keeps the legacy model, now that agy no longer starts from one.
             var expectedAgent = TranslationSettings()
+            expectedAgent.agy.modelID = "gemini-4-neon-low"
             expectedAgent.agy.flags = "--stdio"
             let order = ReadingOrder(pages: .leftToRight)
             let speech = Data("""

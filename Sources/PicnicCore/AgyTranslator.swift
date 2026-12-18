@@ -75,9 +75,11 @@ struct AgyTranslator {
 
     /// agy acp exposes family and thinking level separately. Changing family
     /// can reset the level, so re-read both values from the last acknowledgement.
+    /// An empty model ID keeps the model and level the session started with.
     private func configure(channel: ACPChannel, id: String, session: JSONObject) async throws {
         let config = settings.agy
         let modelID = config.trimmedModelID
+        guard !modelID.isEmpty else { return }
         let available = Self.extractModels(session).map(\.id)
         guard available.contains(modelID) else { throw TranslationError.model }
 

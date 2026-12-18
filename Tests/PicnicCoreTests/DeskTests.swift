@@ -88,7 +88,8 @@ func exampleWindow() async throws {
     let store = PageStore(directory: directory)
     let vox = VoicevoxEngine(server: VoicevoxServer(package: VoicevoxPackage(cache: directory)))
     let speech = SimulatedSpeech()
-    let reader = Reader(defaults: defaults, camera: camera, store: store, speechEngine: speech, voicevox: vox)
+    let reader = Reader(defaults: defaults, camera: camera, store: store,
+                        catalogs: ModelCatalogStore(cache: directory), speechEngine: speech, voicevox: vox)
     func desk(_ width: CGFloat, _ height: CGFloat) -> some View {
         Desk(reader: reader).frame(width: width, height: height)
             .environment(\.colorScheme, .light)

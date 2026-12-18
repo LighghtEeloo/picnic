@@ -130,6 +130,7 @@ final class Reader {
     var orderedLines: [Line] { readingOrder.arrange(lines) }
 
     private let store: PageStore
+    let catalogs: ModelCatalogStore
     private let makeTranslator: (TranslationSettings, ReadingOrder) -> any Translator
     private let camera: any CameraInput
     let cameraPreferences: CameraPreferences
@@ -144,6 +145,7 @@ final class Reader {
 
     init(defaults: UserDefaults, camera: any CameraInput = Camera(),
          store: PageStore = PageStore(),
+         catalogs: ModelCatalogStore = ModelCatalogStore(),
          speechEngine: any SpeechEngine = SystemSpeechEngine(),
          voicevox: VoicevoxEngine = VoicevoxEngine(),
          makeTranslator: @escaping (TranslationSettings, ReadingOrder) -> any Translator = {
@@ -152,6 +154,7 @@ final class Reader {
         self.defaults = defaults
         self.camera = camera
         self.store = store
+        self.catalogs = catalogs
         var preferences = defaults.data(forKey: "speechSettings")
             .flatMap { try? JSONDecoder().decode(SpeechSettings.self, from: $0) } ?? SpeechSettings()
         if preferences.source == .voicevox && !voicevox.installed {
