@@ -244,9 +244,8 @@ struct AgentSettings: View {
     }
 
     private func title(of choice: ModelChoice) -> String {
-        guard !choice.id.isEmpty, choice.label.caseInsensitiveCompare(choice.id) != .orderedSame else {
-            return choice.label
-        }
+        guard !choice.id.isEmpty else { return choice.label }
+        if choice.label.caseInsensitiveCompare(choice.id) == .orderedSame { return choice.id }
         return "\(choice.label)  ·  \(choice.id)"
     }
 

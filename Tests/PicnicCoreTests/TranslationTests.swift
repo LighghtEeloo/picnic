@@ -338,7 +338,7 @@ func liveSample() async throws {
         ModelOption(id: "gemini-4-hydrogen-medium"), ModelOption(id: "carbon")
     ])
     #expect(agyCatalog.map(\.id) == ["", "gemini-4-neon", "gemini-4-hydrogen", "carbon"])
-    #expect(agyCatalog.map(\.label) == ["账号默认", "Neon", "Hydrogen", "Carbon"])
+    #expect(agyCatalog.map(\.label) == ["账号默认", "gemini-4-neon", "gemini-4-hydrogen", "carbon"])
     #expect(agyCatalog.map(\.efforts) == [[], ["low", "high"], ["medium"], []])
     // The account default leaves the level to the session; a listed family needs one of its levels.
     #expect(TranslationProvider.agy.effortOptions(for: agyCatalog[0]) == [""])
@@ -407,6 +407,23 @@ func liveSample() async throws {
     #expect(TranslationProvider.claude.effortOptions(for: TranslationProvider.claude.choices(from: [])[0])
             == ["", "low", "medium", "high", "xhigh", "max"])
     #expect(TranslationProvider.claude.effortOptions(for: nil) == ["", "low", "medium", "high", "xhigh", "max"])
+}
+
+@Test func modelLabelsPreserveIdentifiers() {
+    let families = ["gemini-4-neon", "gemini-helium", "Vendor-v2-MiXeD"]
+    for family in families {
+        let choices = TranslationProvider.agy.choices(from: [
+            ModelOption(id: family + "-high", displayName: "Example (High)"),
+            ModelOption(id: family + "-low", displayName: "Example (Low)")
+        ])
+        #expect(choices.map(\.label) == ["账号默认", family])
+        var settings = TranslationSettings(provider: .agy)
+        settings.pick(choices[1])
+        #expect(settings.label == "agy · " + family + " · Low")
+        settings.pick(effort: "high")
+        #expect(settings.agy.modelID == family + "-high")
+        #expect(settings.label == "agy · " + family + " · High")
+    }
 }
 
 @Test func savedCatalogRoundTripAndFallback() throws {
@@ -680,9 +697,9 @@ func liveSample() async throws {
     // Provider-specific error messages and labels reflect the active CLI.
     settings.claude.modelID = "sonnet"
     settings.claude.effort = "low"
-    #expect(settings.label == "Claude · Sonnet · Low")
+    #expect(settings.label == "Claude · sonnet · Low")
     settings.claude.modelID = "claude-opus-4-1"
-    #expect(settings.label == "Claude · opus-4-1 · Low")
+    #expect(settings.label == "Claude · claude-opus-4-1 · Low")
     #expect(TranslationSettings(provider: .agy).label == "agy · 默认")
     #expect(TranslationSettings(provider: .agy).targetSummary == "Antigravity  ·  默认模型")
     #expect(TranslationError.auth.message(for: .claude).contains("claude"))

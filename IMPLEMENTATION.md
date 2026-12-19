@@ -151,7 +151,9 @@ E 和「阅读」菜单共用 `pageReadingCommand`，只在主阅读窗口有可
 三种内置服务的 `modelID` 与 `effort` 默认留空，由各 CLI 使用账号默认模型与档位；代码不内置模型 ID 或常用模型。
 Antigravity 模型留空时沿用 `session/new` 报告的当前模型与档位，不调用 `session/set_config_option`；指定模型时在 `session/prompt` 前核对 `configOptions`。
 Antigravity 与 Codex 支持不发图读取可用模型列表；Claude Code CLI 未提供离线目录查询，设置页只提供账号默认与自定义模型 ID。
-设置页把读到的目录整理为 `ModelChoice`，账号默认排在首位：Antigravity 按档位后缀合并为模型族，选模型族时必须带档位；档位只保留所选模型支持且命令行接受的值。
+设置页把读到的目录整理为 `ModelChoice`，账号默认排在首位。Antigravity 按档位后缀合并为模型族，直接用模型族 ID 作为菜单标签。
+工具栏复用 `pickedModel` 和 `pickedEffort`，遵循[翻译设置的显示规则](DESIGN.md#看得懂改得动的翻译设置)。
+有档位的 Antigravity 模型族必须选择档位，选项只保留所选模型支持且命令行接受的值。
 
 `ModelCatalogStore` 把每个服务最近一次读到的原始 `ModelOption` 列表、读取时间和读取时的可执行文件与参数写入 `~/Library/Caches/Picnic/Models/<provider>.json`。
 设置页打开时载入这些记录，只采用与当前可执行文件和参数一致的那份，改动其一即不再采用。

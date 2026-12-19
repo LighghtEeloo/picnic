@@ -106,7 +106,7 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
             let families = split.map(\.0).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             return [accountDefault] + families.map { family in
                 let levels = split.filter { $0.0 == family }.compactMap(\.1)
-                return ModelChoice(id: family, label: Self.agyFamilyName(family),
+                return ModelChoice(id: family, label: family,
                                    efforts: effortLevels.filter(levels.contains))
             }
         case .codex, .claude:
@@ -125,11 +125,6 @@ public enum TranslationProvider: String, Codable, CaseIterable, Sendable, Identi
         guard self != .custom else { return [] }
         let levels = choice?.efforts ?? effortLevels
         return levelHasDefault || levels.isEmpty ? [""] + levels : levels
-    }
-
-    /// Short name of an agy model family.
-    public static func agyFamilyName(_ family: String) -> String {
-        family.replacingOccurrences(of: "gemini-4-", with: "").capitalized
     }
 
     public var modelPlaceholder: String {
@@ -334,30 +329,12 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     }
 
     public var label: String {
-        let config = active
-        switch provider {
-        case .custom:
-            return provider.displayName
-        case .agy:
-            guard !config.trimmedModelID.isEmpty else { return "agy · 默认" }
-            let name = TranslationProvider.agyFamilyName(config.agyFamily)
-            let level = config.agyEffort.map(TranslationProvider.effortLabel)
-            let model = [name, level].compactMap { $0 }.joined(separator: " · ")
-            return "agy · " + model
-        case .codex:
-            let id = config.trimmedModelID
-            let name = id.isEmpty ? "默认" : id
-            let level = config.effort.isEmpty ? nil : TranslationProvider.effortLabel(config.effort)
-            return (["Codex", name] + [level].compactMap { $0 }).joined(separator: " · ")
-        case .claude:
-            let id = config.trimmedModelID
-            // An alias such as `sonnet` is a bare word; a full ID drops its `claude-` prefix.
-            let name: String = if id.isEmpty { "默认" }
-                else if id.allSatisfy(\.isLetter) { id.capitalized }
-                else { id.replacingOccurrences(of: "claude-", with: "") }
-            let level = config.effort.isEmpty ? nil : TranslationProvider.effortLabel(config.effort)
-            return (["Claude", name] + [level].compactMap { $0 }).joined(separator: " · ")
-        }
+        guard provider != .custom else { return provider.displayName }
+        let model = pickedModel
+        let effort = pickedEffort
+        var parts = [provider.shortName, model.isEmpty ? "默认" : model]
+        if !effort.isEmpty { parts.append(TranslationProvider.effortLabel(effort)) }
+        return parts.joined(separator: " · ")
     }
 
     public var targetSummary: String {
