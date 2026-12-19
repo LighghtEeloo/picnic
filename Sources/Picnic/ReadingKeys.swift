@@ -55,7 +55,7 @@ extension Reader {
     func handleReadingKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown,
               event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-              sheet == nil, notice == nil, !importing, !openingPage, !requestingCamera else { return false }
+              sheet == nil, notice == nil, !importing, !changingPage, !requestingCamera else { return false }
 
         let key = Int(event.keyCode)
         let shift = event.modifierFlags.contains(.shift)

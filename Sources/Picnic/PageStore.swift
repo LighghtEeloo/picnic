@@ -17,11 +17,16 @@ actor PageStore {
     }
 
     private let directory: URL
+    private let moveToTrash: @Sendable (URL) throws -> Void
     private let stamp: DateFormatter
     private let files = FileManager.default
 
-    init(directory: URL = URL.applicationSupportDirectory.appending(path: "Picnic/Pages")) {
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "Picnic/Pages"),
+         moveToTrash: @escaping @Sendable (URL) throws -> Void = { url in
+             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+         }) {
         self.directory = directory
+        self.moveToTrash = moveToTrash
         let stamp = DateFormatter()
         stamp.locale = Locale(identifier: "en_US_POSIX")
         stamp.dateFormat = "yyyy-MM-dd HH.mm.ss.SSS Z"
@@ -38,13 +43,22 @@ actor PageStore {
         guard files.fileExists(atPath: directory.path) else { return [] }
         let folders = try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
                                                    options: .skipsHiddenFiles)
-        return folders.compactMap { url -> Entry? in
-            let name = url.lastPathComponent.components(separatedBy: "_")[0]
-            guard let date = stamp.date(from: name),
-                  files.fileExists(atPath: url.appending(path: "page.png").path),
-                  files.fileExists(atPath: url.appending(path: "translation.json").path) else { return nil }
-            return Entry(folder: url, date: date)
-        }.sorted { $0.date > $1.date }
+        return folders.compactMap(entry(at:)).sorted { $0.date > $1.date }
+    }
+
+    private func entry(at url: URL) -> Entry? {
+        let name = url.lastPathComponent.components(separatedBy: "_")[0]
+        guard let date = stamp.date(from: name),
+              files.fileExists(atPath: url.appending(path: "page.png").path),
+              files.fileExists(atPath: url.appending(path: "translation.json").path) else { return nil }
+        return Entry(folder: url, date: date)
+    }
+
+    func trash(_ page: Entry) throws {
+        let url = page.folder.standardizedFileURL
+        guard url.deletingLastPathComponent().path == directory.standardizedFileURL.path,
+              entry(at: url) != nil else { throw CocoaError(.fileNoSuchFile) }
+        try moveToTrash(url)
     }
 
     func save(png: Data, page: Page, region: Region, date: Date = .now) throws -> Entry {

@@ -453,6 +453,69 @@ struct PageTests {
         #expect(await translator.received.count == 1)
     }
 
+    @Test func trashMovesOnlyTheCurrentPageAndKeepsReadingLocally() async throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let trash = directory.appending(path: "Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        let store = PageStore(directory: directory.appending(path: "Pages")) { url in
+            try FileManager.default.moveItem(at: url, to: trash.appending(path: url.lastPathComponent))
+        }
+        let png = try #require(Frame.png(Example.image))
+        let older = try await store.save(png: png, page: .silent, region: .single, date: .now.addingTimeInterval(-60))
+        let middle = try await store.save(png: png, page: .lines(lines), region: .spread)
+        let newer = try await store.save(png: png, page: .silent, region: .detail, date: .now.addingTimeInterval(60))
+        let speech = SimulatedSpeech()
+        let translator = SampleTranslator(lines: lines)
+        let reader = Reader(defaults: defaults, store: store, speechEngine: speech) { _, _ in translator }
+        await reader.refreshPages()
+        await reader.openPage(middle)
+        reader.toggleLine(2)
+        reader.listen(to: 2)
+        await reader.trashPage(older) // A stale menu action must not delete either page.
+        #expect(try await store.entries().count == 3)
+        #expect(reader.selectedEntry?.id == middle.id && speech.current != nil)
+
+        await reader.trashPage(middle)
+        #expect(reader.selectedEntry?.id == older.id && reader.silent)
+        #expect(reader.lineFocus.anchorID == nil && speech.current == nil)
+        #expect(reader.entries.map(\.id) == [newer.id, older.id])
+        #expect(try await store.entries().map(\.id) == [newer.id, older.id])
+        let moved = trash.appending(path: middle.id)
+        #expect(try Data(contentsOf: moved.appending(path: "page.png")) == png)
+        #expect(FileManager.default.fileExists(atPath: moved.appending(path: "translation.json").path))
+        await reader.trashPage(older)
+        #expect(reader.selectedEntry?.id == newer.id && reader.savedRegion == .detail)
+        await reader.trashPage(newer)
+        #expect(reader.entries.isEmpty && reader.selectedEntry == nil && reader.isSettingsPage)
+        #expect(try await store.entries().isEmpty)
+        #expect(await translator.received.isEmpty)
+    }
+
+    @Test func failedTrashKeepsThePageAndRejectsForeignFolders() async throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = PageStore(directory: directory) { _ in throw CocoaError(.fileWriteNoPermission) }
+        let entry = try await store.save(png: #require(Frame.png(Example.image)), page: .lines(lines), region: .spread)
+        let other = PageStore(directory: directory.appending(path: "Other")) { _ in Issue.record("Unexpected move") }
+        await #expect(throws: CocoaError(.fileNoSuchFile)) { try await other.trash(entry) }
+        let reader = Reader(defaults: defaults, store: store)
+        await reader.refreshPages()
+        await reader.openPage(entry)
+        reader.toggleLine(2)
+        await reader.trashPage(entry)
+        #expect(reader.notice?.contains("废纸篓") == true && !reader.changingPage)
+        #expect(reader.selectedEntry?.id == entry.id && reader.lineFocus.selectedID == 2)
+        #expect(reader.entries.map(\.id) == [entry.id])
+        #expect(try await store.read(entry).1.lines == lines)
+    }
+
     @Test func pagesSortNewestFirstAndCanBeRemovedInFinder() async throws {
         let store = PageStore(directory: directory)
         let defaults = try #require(UserDefaults(suiteName: suite))

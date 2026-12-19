@@ -110,6 +110,7 @@ struct ActionStyle: ButtonStyle {
 struct Desk: View {
     @Bindable var reader: Reader
     @State private var showPreviousNotes = true
+    @State private var hoveringTrash = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -184,6 +185,22 @@ struct Desk: View {
             Text("Picnic").font(.system(size: 25, weight: .bold, design: .serif))
             Divider().frame(height: 17).padding(.horizontal, 7)
             PageMenu(reader: reader)
+            if let entry = reader.selectedEntry, reader.pending == nil {
+                Menu {
+                    Button("将本页移到废纸篓", role: .destructive) {
+                        Task { await reader.trashPage(entry) }
+                    }
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .controlSize(.mini)
+                .frame(width: 24, height: 28)
+                .opacity(hoveringTrash ? 1 : 0.55)
+                .onHover { hoveringTrash = $0 }
+                .accessibilityLabel("删除本页").help("删除本页…")
+                .disabled(!reader.canSwitch)
+            }
             Button { reader.sheet = .settings } label: {
                 Label(reader.settings.label, systemImage: "slider.horizontal.3")
                     .lineLimit(1)
@@ -207,9 +224,9 @@ struct Desk: View {
         HStack(spacing: 12) {
             if reader.pending != nil {
                 Label("尚未发送 · 取景和设置不变时，后续翻译无需再次确认", systemImage: "lock")
-            } else if reader.openingPage {
+            } else if reader.changingPage {
                 ProgressView().controlSize(.small)
-                Text("正在打开书页…")
+                Text("正在切换书页…")
             } else if reader.busy {
                 ProgressView().controlSize(.small)
                 Text("\((reader.translatedBy ?? reader.settings.provider).displayName) 正在翻译\(reader.region.rawValue)…")

@@ -192,7 +192,7 @@ final class SpeechPlayer {
 
 extension Reader {
     private var readingSpeechVisible: Bool {
-        sheet == .previous || (readingPageVisible && showNotes && !previous && (sheet == nil || sheet == .speech) && !openingPage)
+        sheet == .previous || (readingPageVisible && showNotes && !previous && (sheet == nil || sheet == .speech) && !changingPage)
     }
 
     var canReadPage: Bool {

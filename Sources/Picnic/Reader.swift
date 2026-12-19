@@ -117,7 +117,7 @@ final class Reader {
     private(set) var entries: [PageStore.Entry] = []
     private(set) var selectedEntry: PageStore.Entry?
     private(set) var savedRegion: Region?
-    private(set) var openingPage = false
+    private(set) var changingPage = false
     private(set) var settings: TranslationSettings
     private(set) var translatedBy: TranslationProvider?
     var readingOrder: ReadingOrder {
@@ -200,7 +200,7 @@ final class Reader {
     var visible: CGImage? { pending ?? shot ?? frame }
     var readingPageVisible: Bool { pending == nil && (isSettingsPage || shot != nil) }
     var canToggleImmersion: Bool { readingPageVisible && canSwitch && failure == nil }
-    private var idle: Bool { !busy && !openingPage && !importing && !requestingCamera && sheet == nil && notice == nil }
+    private var idle: Bool { !busy && !changingPage && !importing && !requestingCamera && sheet == nil && notice == nil }
     var canSwitch: Bool { idle && pending == nil }
     var canPerformTranslation: Bool { idle && !isSettingsPage && savedRegion == nil && visible != nil }
     var canTranslate: Bool { canPerformTranslation && pending == nil }
@@ -511,8 +511,8 @@ final class Reader {
         guard canSwitch else { return }
         speech.stop()
         let key = connection
-        openingPage = true
-        defer { openingPage = false }
+        changingPage = true
+        defer { changingPage = false }
         let result = try? await store.read(entry)
         guard key == connection, !Task.isCancelled else { return }
         guard let (image, content) = result else {
@@ -531,8 +531,32 @@ final class Reader {
         silent = content.silent
     }
 
+    func trashPage(_ entry: PageStore.Entry) async {
+        guard canSwitch, selectedEntry?.id == entry.id else { return }
+        let neighbor = adjacentPage(older: true) ?? adjacentPage(older: false)
+        changingPage = true
+        do {
+            try await store.trash(entry)
+        } catch {
+            await refreshPages()
+            changingPage = false
+            notice = "无法将本页移到废纸篓，请检查存储位置。"
+            return
+        }
+        entries.removeAll { $0.id == entry.id }
+        changingPage = false
+        guard selectedEntry?.id == entry.id else { return }
+        if let neighbor { await openPage(neighbor) }
+        // The last page, or a neighbor moved in Finder while we were reading.
+        if selectedEntry?.id == entry.id { returnToSource() }
+    }
+
     func newTranslation() {
         guard canSwitch else { return }
+        returnToSource()
+    }
+
+    private func returnToSource() {
         // Returning from a saved page can reuse an already open camera, never its consent.
         if device == nil { end() }
         else { clearPage() }
