@@ -71,6 +71,16 @@ struct SpeechTests {
         #expect(gap.seconds == 2)
     }
 
+    @Test func speechRequestsUseEnglishKatakanaReadings() {
+        let line = Line(1, .single, nil, "NIRVANA大好き!!", "最喜欢NIRVANA!!",
+                        english: [["NIRVANA", "ニルヴァーナ"]])
+        var settings = SpeechSettings()
+        settings.rate = 1.2
+        #expect(settings.request(for: line) == SpeechRequest(text: "ニルヴァーナ大好き!!", voiceID: "", rate: 1.2))
+        settings.preferKana = false
+        #expect(settings.request(for: line).text == line.ja)
+    }
+
     @Test func boundSavedGapsWithoutResettingSpeechPreferences() async throws {
         try await withReader { reader, defaults in
             for (value, expected) in [(-1.0, 0.0), (0.35, 0.35), (1.5, 1.5), (2.5, 2.0), (3.0, 2.0)] {

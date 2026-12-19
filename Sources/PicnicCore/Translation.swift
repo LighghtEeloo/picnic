@@ -23,23 +23,26 @@ public struct Line: Codable, Equatable, Sendable {
     public let zh: String
     public let kana: [RubySpan]
     public let romaji: [RubySpan]
+    public let english: [RubySpan]
     public let unclear: Bool
     /// Normalized to the exact upright crop sent to the model (top-left origin).
     public let box: CGRect?
 
     public init(_ order: Int, _ side: Side, _ panel: String?, _ ja: String, _ zh: String,
                 kind: Kind = .dialogue, unclear: Bool = false, box: CGRect? = nil,
-                kana: [[String?]] = [], romaji: [[String?]] = [], panelRow: Int? = nil) {
+                kana: [[String?]] = [], romaji: [[String?]] = [], english: [[String?]] = [],
+                panelRow: Int? = nil) {
         self.order = order; self.side = side; self.panel = panel; self.kind = kind
         self.ja = ja; self.zh = zh; self.unclear = unclear
         self.box = box
         self.panelRow = panelRow
         self.kana = RubySpan.align(kana, with: ja, script: .kana)
         self.romaji = RubySpan.align(romaji, with: ja, script: .romaji)
+        self.english = RubySpan.align(english, with: ja, script: .english)
     }
 
     private enum Key: String, CodingKey {
-        case order, side, panel, kind, ja, zh, kana, romaji, unclear, box = "box_2d", panelRow = "panel_row"
+        case order, side, panel, kind, ja, zh, kana, romaji, english, unclear, box = "box_2d", panelRow = "panel_row"
     }
 
     /// Use the same checked representation on disk and on the wire, not Core Text offsets.
@@ -54,6 +57,7 @@ public struct Line: Codable, Equatable, Sendable {
         try fields.encode(zh, forKey: .zh)
         try fields.encode(RubySpan.pairs(kana, in: ja, script: .kana), forKey: .kana)
         try fields.encode(RubySpan.pairs(romaji, in: ja, script: .romaji), forKey: .romaji)
+        try fields.encode(RubySpan.pairs(english, in: ja, script: .english), forKey: .english)
         try fields.encode(unclear, forKey: .unclear)
         if let box {
             let bounds = [box.minY, box.minX, box.maxY, box.maxX].map { ($0 * 1000).rounded() }
@@ -72,8 +76,10 @@ public struct Line: Codable, Equatable, Sendable {
         zh = try fields.decode(String.self, forKey: .zh)
         let kanaPairs = (try? fields.decode([[String?]].self, forKey: .kana)) ?? []
         let romanPairs = (try? fields.decode([[String?]].self, forKey: .romaji)) ?? []
+        let englishPairs = (try? fields.decode([[String?]].self, forKey: .english)) ?? []
         kana = RubySpan.align(kanaPairs, with: ja, script: .kana)
         romaji = RubySpan.align(romanPairs, with: ja, script: .romaji)
+        english = RubySpan.align(englishPairs, with: ja, script: .english)
         unclear = try fields.decode(Bool.self, forKey: .unclear)
         // A bad localization should never cost the reader the rest of the page.
         if let v = try? fields.decode([CGFloat].self, forKey: .box),
@@ -156,10 +162,11 @@ extension Region {
         order 从 1 连续递增；side 仅可为「\(sides)」中的一项；panel 是简短中文分镜位置，同页同格用相同名称，不同格请区分，不确定则省略；
         panel_row 是分镜在本页从上到下的排号（整数，从 1 开始）。看格框而非气泡高度，同格和左右并排的格共用排号，无法判断填 null。
         kind 为「对白」「独白」「旁白」「音效」之一；ja 日文原文；zh 简体中文译文；unclear 是布尔值，难辨处用 □ 占位并设为 true，不要编造。
-        另给两个注音数组。严格按 ja 的出现顺序输出 [原文字词,读音] 对，原字须完全一致。不要标点、空格、解释或整句注音。重复的字词每次都要列出，读音不明时保留原字、读音填 null。
+        另给三个读音数组。严格按 ja 的出现顺序输出 [原文字词,读音] 对，原字须完全一致，重复的字词每次都要列出，读音不明时读音填 null；不要解释或整句注音。
         kana 只列出所有汉字及其平假名读音，排除送假名和纯假名；以书中振假名为准，熟字训如「今日」整体标音，没有汉字则为 []。
-        romaji 列出全部日文词语（含假名、助词、送假名），用小写修订赫本式罗马音，助词按发音，长音用长音符。
-        例如「今日は帰ろう。」的两个字段为 "kana":[["今日","きょう"],["帰","かえ"]],"romaji":[["今日","kyō"],["は","wa"],["帰ろう","kaerō"]]。
+        romaji 列出全部日文词语（含假名、助词、送假名），只列词语、不含标点或空格，用小写修订赫本式罗马音，助词按发音，长音用长音符。
+        english 只列出 ja 中的英文片段及其日语片假名读音，按出现顺序输出；同一处连续英文整体列为一个 [原字,读音] 对，原字须与 ja 完全一致（保留片段内的空格、撇号、连字符等），读音用日本人习惯的片假名写法，如 NIRVANA→ニルヴァーナ、Foo Fighters→フーファイターズ、CD→シーディー、JK→ジェーケー；没有英文则为 []，读音不确定时读音填 null。
+        例如「今日は帰ろう。」中 "kana":[["今日","きょう"],["帰","かえ"]],"romaji":[["今日","kyō"],["は","wa"],["帰ろう","kaerō"]]；「NIRVANA大好き!!」另有 "english":[["NIRVANA","ニルヴァーナ"]]。
         每句还要标出 box_2d：[ymin,xmin,ymax,xmax]，是紧贴这句日文所有文字列的矩形，不是整格画面或人物。
         以传入的整张图左上角为 (0,0)，右下角为 (1000,1000)，纵横各自归一化到 0–1000 的整数，即使双页也不按单页重新计算。确实无法定位填 null。
         仅当全图没有文字时只输出 {"silent":true}。

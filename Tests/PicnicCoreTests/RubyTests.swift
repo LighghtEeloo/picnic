@@ -41,6 +41,48 @@ import CoreText
     #expect(RubySpan.align([["海","中文"]], with: "海", script: .romaji).isEmpty)
 }
 
+@Test func englishSpansUseProvidedKatakanaForSpeech() throws {
+    let ja = "CDショップの新しいDVD"
+    let line = Line(1, .single, nil, ja, "CD店的新DVD",
+                    kana: [["新", "あたら"]],
+                    english: [["CD", "シーディー"], ["DVD", "ディーブイディー"]])
+    #expect(line.english.map { (ja as NSString).substring(with: $0.range) } == ["CD", "DVD"])
+    #expect(line.speechText(preferKana: true) == "シーディーショップのあたらしいディーブイディー")
+    #expect(line.speechText(preferKana: false) == ja)
+    let restored = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(line))
+    #expect(restored == line)
+    #expect(restored.speechText(preferKana: true) == line.speechText(preferKana: true))
+}
+
+@Test func englishBasesKeepInternalPunctuationAndDigits() {
+    let ja = "B'zとL'Arc~en~CielとU2とPokémon GO"
+    let line = Line(1, .single, nil, ja, "B'z、L'Arc~en~Ciel、U2 和 Pokémon GO",
+                    english: [["B'z", "ビーズ"], ["L'Arc~en~Ciel", "ラルクアンシエル"],
+                              ["U2", "ユーツー"], ["Pokémon GO", "ポケモンゴー"]])
+    #expect(line.speechText(preferKana: true) == "ビーズとラルクアンシエルとユーツーとポケモンゴー")
+}
+
+@Test func malformedOrMissingEnglishReadingsKeepOriginalText() throws {
+    let json = #"{"order":1,"side":"单页","kind":"对白","ja":"CDショップの海","zh":"CD店的海","unclear":false,"kana":[["海","うみ"]],"romaji":[["CD","CD"],["ショップ","shoppu"],["の","no"],["海","umi"]],"english":[["CD","shīdī"]]}"#
+    var parser = LineDecoder(region: .single)
+    try parser.append(json) { _ in }
+    let page = try parser.finish { _ in }
+    guard case let .lines(lines) = page else { Issue.record("Missing line"); return }
+    let line = try #require(lines.first)
+    #expect(line.english.isEmpty)
+    #expect(line.kana.map(\.reading) == ["うみ"])
+    #expect(line.romaji.map(\.reading) == ["CD", "shoppu", "no", "umi"])
+    #expect(line.speechText(preferKana: true) == "CDショップのうみ")
+    #expect(line.speechText(preferKana: false) == line.ja)
+
+    let old = #"{"order":1,"side":"单页","kind":"对白","ja":"CDショップ","zh":"CD店","unclear":false}"#
+    let restored = try JSONDecoder().decode(Line.self, from: Data(old.utf8))
+    #expect(restored.english.isEmpty)
+    #expect(restored.speechText(preferKana: true) == "CDショップ")
+    #expect(RubySpan.align([["CD", "シーディー"]], with: "CDショップ", script: .english).count == 1)
+    #expect(RubySpan.align([["CD", "シーディー"]], with: "DVD", script: .english).isEmpty)
+}
+
 @MainActor
 @Test func rubyHeightIsReservedOnlyWhenVisible() {
     let line = Line(1, .single, nil, "今日", "今天", kana: [["今日","きょう"]])

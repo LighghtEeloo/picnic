@@ -65,7 +65,7 @@
 - **Codex (`codex`)**：启动 `codex app-server --listen stdio://`，完成 `initialize`/`initialized` 握手后，需要校验或查询目录时调用 `model/list` 检查图片模态与支持的思考档位；通过 `thread/start` 建立 `ephemeral: true`、`sandbox: "read-only"`、`approvalPolicy: "untrusted"`、`approvalsReviewer: "user"` 且关闭 `web_search` 的会话，将静态图写入临时目录后经 `turn/start`（`localImage`）提交，流式读取 `item/agentMessage/delta`，收到任何审批请求或非文本工具项即拒绝并中断。
 - **Claude Code (`claude`)**：启动 `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`，固定传入 `--tools ""`、`--strict-mcp-config`、`--disable-slash-commands`、`--no-session-persistence` 与 `--permission-mode dontAsk`；向标准输入写入含 Base64 图片块的单条 `user` JSON 后关闭输入，从 `stream_event`（`text_delta`）逐句解码并在出现任何 `tool_use` 块时立即中止。
 
-要求模型按日漫分镜顺序阅读竖排日文，通常先右页后左页。每条结果包含顺序、页侧、可选分镜位置、类型、日文、平假名、罗马音、简体中文、台词位置和难辨标记。
+要求模型按日漫分镜顺序阅读竖排日文，通常先右页后左页。每条结果包含顺序、页侧、可选分镜位置、类型、日文、平假名、罗马音、英文片段的片假名读音、简体中文、台词位置和难辨标记。
 振假名辅助判断读音，避免重复输出。用独立的无字页结果区别于空响应。定位或读音不确定时可以留空。`LineDecoder` 仅在整段输出外层允许成对的 Markdown 代码围栏，其余非 JSON 行仍按格式错误处理。
 
 ### 书页标注与读音
@@ -78,7 +78,7 @@
 
 用 `Line.Kind` 集合保存要显示的类型。先对整页排序，再筛选、编号和分出未定位的句子。卡片、框和引导线用同一份筛选结果。筛选不修改请求或已完成的整页结果。
 
-同一次请求返回两组按原文顺序排列的 `[原文字词, 读音]` 对。`kana` 只对应汉字或汉字组合，不含送假名；`romaji` 对应整词和助词，保留长音。不确定的读音用 `null` 占位。客户端逐项核对原文并从原文计算 UTF-16 范围，不在其他位置搜索同一个字。某种注音无法对齐时只舍弃该种注音，不丢弃原句、另一种注音和译文。
+同一次请求返回三组按原文顺序排列的 `[原文字词, 读音]` 对。`kana` 只对应汉字或汉字组合，不含送假名；`romaji` 对应整词和助词，保留长音；`english` 对应英文片段，原字可含内部空格、数字和连接符，读音为片假名，覆盖原句全部拉丁字母才采用。不确定的读音用 `null` 占位。客户端逐项核对原文并从原文计算 UTF-16 范围，不在其他位置搜索同一个字。某种读音无法对齐时只舍弃该种读音，不丢弃原句、其他读音和译文。缺少 `english` 的旧页按原文朗读。
 
 两侧台词卡和「未定位」共用 Core Text 的 `CTRubyAnnotation`。注音居中放在字词上方；排版和绘制共用同一组行，遇到自动换行时保持注音和原字词成组。关闭注音或没有读音时不留占位高度。
 
@@ -101,7 +101,7 @@ E 和「阅读」菜单共用 `pageReadingCommand`，只在主阅读窗口有可
 
 ### 日语朗读
 
-`Line.speechText` 从原文副本的末尾向前，用 `kana` 的 UTF-16 范围替换已对齐的汉字。缺失或错位的读音不参与替换。
+`Line.speechText` 从原文副本的末尾向前，用 `kana` 和 `english` 的 UTF-16 范围替换已对齐的汉字与英文片段。缺失或错位的读音不参与替换，缺少 `english` 的旧页直接保留英文原文。
 标点、送假名和助词保留原样，屏幕注音模式独立于朗读偏好。点读和连读通过选句同步译文，不修改保存的书页。
 
 `Reader` 与键盘选句共用按原始编号查找相邻句的逻辑。连读时，允许的类型取当前筛选与音效偏好的交集。

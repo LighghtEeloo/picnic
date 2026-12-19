@@ -93,6 +93,8 @@ func readRowsNotWholePageBackwards(_ side: Line.Side) {
     #expect(Region.spread.instruction(order: order).contains("同排分镜从右往左"))
     #expect(Region.single.instruction(order: order).contains("不分左右页"))
     #expect(Region.detail.instruction(order: ReadingOrder(dialogue: .leftToRight)).contains("并排的台词也从左往右"))
+    let instruction = Region.single.instruction(order: order)
+    #expect(instruction.contains("\"english\"") && instruction.contains("ニルヴァーナ"))
 }
 
 @Test func cardsStayInSequenceAroundTheirSharedCenter() {
