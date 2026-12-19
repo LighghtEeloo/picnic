@@ -53,12 +53,15 @@ Picnic is a native macOS app for reading printed Japanese manga.
 - Set the release version in `Info.plist` (`CFBundleShortVersionString`).
   Use `CFBundleVersion` for the build number.
 - Before pushing `main`, verify a clean working tree, branch `main`, upstream tracking, and any leftover stashes.
+- For macOS releases, use the existing `Developer ID Application` certificate and the `notarytool-profile`
+  Keychain profile without asking for confirmation. Pass `--keychain-profile notarytool-profile` to `xcrun notarytool`
+  when submitting a build or checking its notarization status.
 - Keep signing and notarization credentials in the local macOS Keychain only;
   never commit Apple IDs, app-specific passwords, or API keys to the repository.
-  One-time local notarization setup:
+  Only set up the profile if it is missing.
 
   ```sh
-  xcrun notarytool store-credentials <profile> --apple-id <apple-id> --team-id <team-id>
+  xcrun notarytool store-credentials notarytool-profile --apple-id <apple-id> --team-id <team-id>
   ```
 
 - Standard publish flow for version `<version>` (e.g. `0.0.8`):
@@ -67,7 +70,7 @@ Picnic is a native macOS app for reading printed Japanese manga.
   2. Build, Developer ID sign, notarize, staple, and package the universal archive:
 
      ```sh
-     NOTARY_PROFILE=<profile> ./scripts/release.sh
+     NOTARY_PROFILE=notarytool-profile ./scripts/release.sh
      ```
 
   3. Push `main`, create the annotated tag, and publish the GitHub Release with the archive and SHA-256 checksum:
