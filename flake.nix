@@ -7,7 +7,7 @@
     let
       systems = [ "aarch64-darwin" "x86_64-darwin" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "0.0.11";
+      version = "0.0.12";
     in
     {
       packages = forAllSystems (system:
@@ -23,7 +23,7 @@
 
             src = pkgs.fetchurl {
               url = "https://github.com/LighghtEeloo/picnic/releases/download/v${version}/Picnic-${version}.zip";
-              hash = "sha256-VYtDw0YU/9MNmq+N4x6AWWZsV7KT3t2CcutHc1iilSM=";
+              hash = "sha256-t0epElOEWyI5H4lDdasRQPCvM2EhObHinV/CUC2UZLE=";
             };
 
             nativeBuildInputs = [ pkgs.unzip ];
