@@ -41,7 +41,7 @@ struct BookView: View {
         return VStack(spacing: 0) {
             HStack {
                 if confirming {
-                    Label("送译预览 · " + reader.region.rawValue, systemImage: "viewfinder").fontWeight(.semibold)
+                    Label("送译预览 · " + reader.translationRegion.rawValue, systemImage: "viewfinder").fontWeight(.semibold)
                     Text(reader.device?.name ?? (reader.shot == nil ? "本地图片" : "本页定格"))
                         .lineLimit(1).foregroundStyle(Color.muted)
                 } else {

@@ -223,23 +223,25 @@ struct Desk: View {
     private var footer: some View {
         HStack(spacing: 12) {
             if reader.pending != nil {
-                Label("尚未发送 · 取景和设置不变时，后续翻译无需再次确认", systemImage: "lock")
+                Label(reader.savedRegion != nil ? "尚未发送 · 重译本机书页前需确认"
+                                                : "尚未发送 · 取景和设置不变时，后续翻译无需再次确认",
+                      systemImage: "lock")
             } else if reader.changingPage {
                 ProgressView().controlSize(.small)
                 Text("正在切换书页…")
             } else if reader.busy {
                 ProgressView().controlSize(.small)
-                Text("\((reader.translatedBy ?? reader.settings.provider).displayName) 正在翻译\(reader.region.rawValue)…")
+                Text("\((reader.translatedBy ?? reader.settings.provider).displayName) 正在翻译\(reader.translationRegion.rawValue)…")
             } else if reader.requestingCamera {
                 Label("等待 macOS 相机授权…", systemImage: "video")
             } else if let message = reader.cameraMessage {
                 Label(message, systemImage: "video.slash").foregroundStyle(Color.persimmon)
-            } else if reader.savedRegion != nil {
-                Label(reader.device == nil ? "本机书页 · 未发送图片" : "本机书页 · 相机仍开启，未发送图片",
-                      systemImage: "folder")
             } else if let error = reader.failure {
                 Label(error + (reader.previous || !reader.hasText ? "" : " 本页译文不完整。"), systemImage: "exclamationmark.circle")
                     .foregroundStyle(Color.persimmon)
+            } else if reader.savedRegion != nil {
+                Label(reader.device == nil ? "本机书页 · 未发送图片" : "本机书页 · 相机仍开启，未发送图片",
+                      systemImage: "folder")
             } else if reader.device != nil && reader.frame == nil {
                 Label("正在连接相机…", systemImage: "video")
             } else if reader.isSettingsPage {
@@ -270,17 +272,33 @@ struct Desk: View {
                     }
                 }.keyboardShortcut(.cancelAction)
                 translationButton
-            } else if reader.isSettingsPage || reader.savedRegion != nil {
-                ViewThatFits(in: .horizontal) {
-                    readingHints(compact: false)
-                    readingHints(compact: true)
-                }
             } else if reader.busy {
                 Button { reader.stop() } label: {
                     HStack {
                         Label("停止送译", systemImage: "stop.fill")
                         keyHint("⌘.")
                     }
+                }
+            } else if reader.isSettingsPage {
+                ViewThatFits(in: .horizontal) {
+                    readingHints(compact: false)
+                    readingHints(compact: true)
+                }
+            } else if reader.savedRegion != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        readingHints(compact: false)
+                        if reader.visible != nil { translationButton }
+                    }
+                    HStack(spacing: 12) {
+                        readingHints(compact: true)
+                        if reader.visible != nil { translationButton }
+                    }
+                    HStack(spacing: 12) {
+                        readingHints(compact: true, minimal: true)
+                        if reader.visible != nil { translationButton }
+                    }
+                    if reader.visible != nil { translationButton }
                 }
             } else if reader.visible != nil {
                 if reader.nextPage != .reframe && reader.shot != nil && reader.frame != nil {
@@ -306,9 +324,9 @@ struct Desk: View {
         .padding(.horizontal, 25).frame(height: 62)
     }
 
-    private func readingHints(compact: Bool) -> some View {
+    private func readingHints(compact: Bool, minimal: Bool = false) -> some View {
         HStack(spacing: compact ? 8 : 14) {
-            if reader.showNotes && !reader.lines.isEmpty {
+            if !minimal && reader.showNotes && !reader.lines.isEmpty {
                 HStack(spacing: 5) { keyHint("↑ ↓"); Text(compact ? "选句" : "选句看译文") }
                 HStack(spacing: 5) { keyHint("R"); Text(compact ? "点读" : "读本句") }
                 if let id = reader.lineFocus.anchorID,
@@ -320,7 +338,7 @@ struct Desk: View {
                     }
                 }
             }
-            if !reader.entries.isEmpty {
+            if !minimal && !reader.entries.isEmpty {
                 HStack(spacing: 5) { keyHint("← →"); Text("翻页") }
             }
             Button { reader.toggleImmersion() } label: {

@@ -51,12 +51,13 @@ private final class SimulatedVoicevox: VoicevoxServing, VoicevoxPlayback {
 struct VoicevoxLookaheadTests {
     private let vox = SimulatedVoicevox()
 
-    private func withReader(_ run: @MainActor (Reader) async throws -> Void) async throws {
+    private func withReader(_ store: PageStore? = nil,
+                            _ run: @MainActor (Reader) async throws -> Void) async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         let engine = VoicevoxEngine(server: vox, output: vox)
-        let reader = Reader(defaults: defaults, camera: SimulatedCamera(), speechEngine: SimulatedSpeech(),
-                            voicevox: engine)
+        let reader = Reader(defaults: defaults, camera: SimulatedCamera(), store: store ?? PageStore(),
+                            speechEngine: SimulatedSpeech(), voicevox: engine)
         defer {
             reader.end()
             defaults.removePersistentDomain(forName: suite)
@@ -110,14 +111,15 @@ struct VoicevoxLookaheadTests {
     @Test func prepareOnlyNextReadableLineAndReuseBothWavesOnRepeat() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let entry = try await PageStore(directory: directory).save(
+        let store = PageStore(directory: directory)
+        let entry = try await store.save(
             png: #require(Frame.png(Example.image)), page: .lines([
                 Line(1, .single, nil, "今日", "今天", kana: [["今日", "きょう"]]),
                 Line(2, .single, nil, "ん？", "嗯？", kind: .thought),
                 Line(3, .single, nil, "ドン", "咚", kind: .sound),
                 Line(4, .single, nil, "またね", "再见")
             ]), region: .single)
-        try await withReader { reader in
+        try await withReader(store) { reader in
             await reader.openPage(entry)
             reader.visibleKinds = [.dialogue, .sound]
             reader.speechSettings.repeatLines = true

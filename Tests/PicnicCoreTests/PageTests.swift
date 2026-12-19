@@ -13,6 +13,7 @@ func readingKey(_ code: Int, modifiers: NSEvent.ModifierFlags = [], repeating: B
 
 private actor SampleTranslator: Translator {
     var received: [Data] = []
+    var regions: [Region] = []
     let lines: [Line]
     let fail: Bool
 
@@ -23,6 +24,7 @@ private actor SampleTranslator: Translator {
 
     func translate(png: Data, region: Region, onLine: @Sendable (Line) async -> Void) async throws -> Page {
         received.append(png)
+        regions.append(region)
         for line in lines { await onLine(line) }
         if fail { throw TranslationError.incomplete }
         return lines.isEmpty ? .silent : .lines(lines)
@@ -95,10 +97,10 @@ struct PageTests {
         #expect(reader.handleReadingKey(enter))
         reader.toggleLine(3)
         #expect(reader.lineFocus.selectedID == 2)
-        #expect(!reader.busy && !reader.canPerformTranslation)
+        #expect(!reader.busy && reader.canPerformTranslation)
     }
 
-    @Test func localArrowsPreserveImmersionAndNeverTranslate() async throws {
+    @Test func localArrowsPreserveImmersionAndNeverSend() async throws {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer {
             defaults.removePersistentDomain(forName: suite)
@@ -120,7 +122,7 @@ struct PageTests {
                 try await Task.sleep(for: .milliseconds(10))
             }
             try #require(reader.selectedEntry?.id == entry.id)
-            #expect(!reader.canPerformTranslation && reader.lineFocus.selectedID == nil)
+            #expect(reader.canPerformTranslation && reader.lineFocus.selectedID == nil)
         }
         try await turn(left, to: later)
         #expect(!reader.handleReadingKey(right))
@@ -239,7 +241,7 @@ struct PageTests {
         #expect(reader.spaceAction == .readFromStart && speech.requests.isEmpty)
         let entry = try #require(reader.entries.first)
         #expect(await translator.received == [png])
-        #expect(try Data(contentsOf: entry.folder.appending(path: "page.png")) == png)
+        #expect(try Data(contentsOf: directory.appending(path: entry.imageID).appending(path: "page.png")) == png)
         #expect(reader.lines.count == 4 && reader.failure == nil)
 
         #expect(reader.handleReadingKey(space))
@@ -261,7 +263,7 @@ struct PageTests {
         #expect(speech.current == nil)
         reader.lineFocus.toggle(1)
         await reader.openPage(entry)
-        #expect(!reader.canPerformTranslation && !reader.canTranslate && reader.lineFocus.selectedID == nil)
+        #expect(reader.canPerformTranslation && reader.canTranslate && reader.lineFocus.selectedID == nil)
         #expect(reader.nextPage == .resumeCamera)
         #expect(reader.spaceAction == .readFromStart && reader.handleReadingKey(space))
         #expect(!reader.busy && reader.pending == nil && reader.selectedEntry?.id == entry.id)
@@ -282,7 +284,7 @@ struct PageTests {
         #expect(reopened.lines.map(\.romaji) == lines.map(\.romaji))
         #expect(reopened.lines[0].panelRow == 1 && reopened.lines[2].unclear)
         #expect(reopened.lines[0].box == lines[0].box)
-        #expect(!reopened.canTranslate && reopened.device == nil && reopened.nextPage == .chooseImage)
+        #expect(reopened.canTranslate && reopened.device == nil && reopened.nextPage == .chooseImage)
         #expect(reopened.handleReadingKey(n) && reopened.importing)
         #expect(!reopened.handleReadingKey(n) && !reopened.handleReadingKey(space))
         reopened.importing = false
@@ -459,15 +461,17 @@ struct PageTests {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: directory)
         }
+        let pages = directory.appending(path: "Pages")
         let trash = directory.appending(path: "Trash")
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-        let store = PageStore(directory: directory.appending(path: "Pages")) { url in
+        let store = PageStore(directory: pages) { url in
             try FileManager.default.moveItem(at: url, to: trash.appending(path: url.lastPathComponent))
         }
         let png = try #require(Frame.png(Example.image))
         let older = try await store.save(png: png, page: .silent, region: .single, date: .now.addingTimeInterval(-60))
         let middle = try await store.save(png: png, page: .lines(lines), region: .spread)
         let newer = try await store.save(png: png, page: .silent, region: .detail, date: .now.addingTimeInterval(60))
+        #expect(older.imageID == middle.imageID && middle.imageID == newer.imageID)
         let speech = SimulatedSpeech()
         let translator = SampleTranslator(lines: lines)
         let reader = Reader(defaults: defaults, store: store, speechEngine: speech) { _, _ in translator }
@@ -484,14 +488,22 @@ struct PageTests {
         #expect(reader.lineFocus.anchorID == nil && speech.current == nil)
         #expect(reader.entries.map(\.id) == [newer.id, older.id])
         #expect(try await store.entries().map(\.id) == [newer.id, older.id])
-        let moved = trash.appending(path: middle.id)
-        #expect(try Data(contentsOf: moved.appending(path: "page.png")) == png)
-        #expect(FileManager.default.fileExists(atPath: moved.appending(path: "translation.json").path))
+        let movedVersion = trash.appending(path: middle.versionID + ".json")
+        #expect(try JSONDecoder().decode(PageStore.Content.self, from: Data(contentsOf: movedVersion)).lines == lines)
+        let shared = pages.appending(path: middle.imageID)
+        #expect(try Data(contentsOf: shared.appending(path: "page.png")) == png)
         await reader.trashPage(older)
         #expect(reader.selectedEntry?.id == newer.id && reader.savedRegion == .detail)
+        #expect(FileManager.default.fileExists(atPath: trash.appending(path: older.versionID + ".json").path))
+        #expect(FileManager.default.fileExists(atPath: shared.appending(path: "page.png").path))
+        #expect(try await store.entries().map(\.id) == [newer.id])
         await reader.trashPage(newer)
         #expect(reader.entries.isEmpty && reader.selectedEntry == nil && reader.isSettingsPage)
         #expect(try await store.entries().isEmpty)
+        let movedImage = trash.appending(path: newer.imageID)
+        #expect(try Data(contentsOf: movedImage.appending(path: "page.png")) == png)
+        #expect(FileManager.default.fileExists(atPath: movedImage.appending(path: "translations")
+            .appending(path: newer.versionID + ".json").path))
         #expect(await translator.received.isEmpty)
     }
 
@@ -513,7 +525,7 @@ struct PageTests {
         #expect(reader.notice?.contains("废纸篓") == true && !reader.changingPage)
         #expect(reader.selectedEntry?.id == entry.id && reader.lineFocus.selectedID == 2)
         #expect(reader.entries.map(\.id) == [entry.id])
-        #expect(try await store.read(entry).1.lines == lines)
+        #expect(try await store.read(entry).content.lines == lines)
     }
 
     @Test func pagesSortNewestFirstAndCanBeRemovedInFinder() async throws {
@@ -532,7 +544,8 @@ struct PageTests {
         #expect(reader.entries.map(\.id) == [last.id, first.id])
         await reader.openPage(last)
         #expect(reader.silent && reader.lines.isEmpty && reader.savedRegion == .single)
-        try FileManager.default.removeItem(at: first.folder)
+        try FileManager.default.removeItem(at: directory.appending(path: first.imageID)
+            .appending(path: "translations").appending(path: first.versionID + ".json"))
         await reader.openPage(first)
         #expect(reader.notice != nil && reader.selectedEntry?.id == last.id)
         #expect(reader.entries.map(\.id) == [last.id])
@@ -562,5 +575,133 @@ struct PageTests {
         reader.stop()
         #expect(try await store.entries().isEmpty)
         reader.end()
+    }
+
+    @Test func sameImageSharesPictureAcrossTranslationVersions() async throws {
+        let store = PageStore(directory: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let png = try #require(Frame.png(Example.image))
+        let older = try await store.save(png: png, page: .lines(lines), region: .spread,
+                                         date: .now.addingTimeInterval(-60))
+        let newer = try await store.save(png: png, page: .silent, region: .detail)
+        #expect(older.imageID == newer.imageID && older.id != newer.id)
+        let shared = directory.appending(path: older.imageID)
+        let files = try FileManager.default.contentsOfDirectory(
+            at: shared.appending(path: "translations"), includingPropertiesForKeys: nil)
+        #expect(files.count == 2)
+        #expect(try Data(contentsOf: shared.appending(path: "page.png")) == png)
+        let first = try await store.read(older)
+        let second = try await store.read(newer)
+        #expect(first.content.lines == lines && first.content.region == .spread && first.png == png)
+        #expect(second.content.silent && second.content.lines.isEmpty && second.content.region == .detail)
+    }
+
+    @Test func legacyFoldersMigrateIntoSharedVersions() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let png = try #require(Frame.png(Example.image))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let names = ["2026-12-18 19.23.39.123 -0500_aaaa1111", "2026-12-18 19.24.40.456 -0500_bbbb2222"]
+        for (index, name) in names.enumerated() {
+            let folder = directory.appending(path: name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try png.write(to: folder.appending(path: "page.png"))
+            let content = index == 0
+                ? PageStore.Content(region: .spread, silent: false, lines: lines)
+                : PageStore.Content(region: .single, silent: true, lines: [])
+            try JSONEncoder().encode(content).write(to: folder.appending(path: "translation.json"))
+            if index == 0 { try Data("note".utf8).write(to: folder.appending(path: "note.txt")) }
+        }
+        let store = PageStore(directory: directory)
+        let entries = try await store.entries()
+        #expect(entries.count == 2 && entries[0].imageID == entries[1].imageID)
+        #expect(entries.map(\.versionID).sorted() == names.sorted())
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: names[1]).path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: names[0]).appending(path: "page.png").path))
+        #expect(try Data(contentsOf: directory.appending(path: names[0]).appending(path: "note.txt")) == Data("note".utf8))
+        let shared = directory.appending(path: entries[0].imageID)
+        let versions = try FileManager.default.contentsOfDirectory(
+            at: shared.appending(path: "translations"), includingPropertiesForKeys: nil)
+        #expect(versions.count == 2)
+        let first = try #require(entries.first { $0.versionID == names[0] })
+        #expect(try await store.read(first).content.lines == lines)
+    }
+
+    @Test func retranslatingSavedPageConfirmsAndAddsVersion() async throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = PageStore(directory: directory)
+        let png = try #require(Frame.png(Example.image))
+        let original = try await store.save(png: png, page: .lines(lines), region: .detail)
+        let translator = SampleTranslator(lines: [Line(1, .detail, nil, "新", "新译文")])
+        var configured: [(TranslationSettings, ReadingOrder)] = []
+        let reader = Reader(defaults: defaults, store: store) { settings, order in
+            configured.append((settings, order))
+            return translator
+        }
+        let settings = TranslationSettings(provider: .agy)
+        reader.saveSettings(settings)
+        reader.readingOrder = ReadingOrder(pages: .leftToRight, dialogue: .leftToRight)
+        await reader.refreshPages()
+        await reader.openPage(original)
+        #expect(reader.canPerformTranslation && reader.canTranslate)
+        #expect(reader.translationTitle == "重译本页" && reader.nextPage == .chooseImage)
+
+        reader.translate()
+        #expect(reader.pending != nil && !reader.busy && reader.translationTitle == "确认并送译")
+        #expect(await translator.received.isEmpty)
+        #expect(try await store.entries().count == 1)
+
+        reader.performTranslation()
+        try await waitForReply(reader)
+        #expect(await translator.received == [png])
+        #expect(await translator.regions == [.detail])
+        #expect(configured.count == 1)
+        #expect(configured.first?.0 == settings)
+        #expect(configured.first?.1 == ReadingOrder(pages: .leftToRight, dialogue: .leftToRight))
+        let created = try #require(reader.selectedEntry)
+        #expect(created.id != original.id && created.imageID == original.imageID)
+        let saved = try await store.entries()
+        #expect(saved.count == 2 && saved.contains { $0.id == original.id })
+        let old = try await store.read(original)
+        let new = try await store.read(created)
+        #expect(old.content.lines == lines && old.png == png)
+        #expect(new.content.lines.map(\.zh) == ["新译文"] && new.content.region == .detail)
+        #expect(reader.savedRegion == .detail && reader.lines.map(\.zh) == ["新译文"])
+        #expect(reader.entries.map(\.id) == [created.id, original.id])
+
+        reader.translate()
+        #expect(reader.pending != nil && !reader.busy)
+        #expect(await translator.received.count == 1)
+        reader.cancelPreview()
+        #expect(reader.pending == nil && reader.translationTitle == "重译本页")
+    }
+
+    @Test func failedSavedPageRetranslationKeepsOldVersion() async throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = PageStore(directory: directory)
+        let png = try #require(Frame.png(Example.image))
+        let original = try await store.save(png: png, page: .lines(lines), region: .spread)
+        let reader = Reader(defaults: defaults, store: store) { _, _ in
+            SampleTranslator(lines: lines, fail: true)
+        }
+        reader.saveSettings(TranslationSettings(provider: .agy))
+        await reader.refreshPages()
+        await reader.openPage(original)
+        reader.translate()
+        #expect(reader.pending != nil)
+        reader.performTranslation()
+        try await waitForReply(reader)
+        #expect(reader.failure != nil && reader.translationTitle == "重试本页")
+        #expect(reader.canPerformTranslation && reader.nextPage == nil)
+        #expect(reader.entries.map(\.id) == [original.id])
+        #expect(try await store.entries().map(\.id) == [original.id])
+        #expect(try await store.read(original).content.lines == lines)
     }
 }

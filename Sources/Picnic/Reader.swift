@@ -117,6 +117,8 @@ final class Reader {
     private(set) var entries: [PageStore.Entry] = []
     private(set) var selectedEntry: PageStore.Entry?
     private(set) var savedRegion: Region?
+    private var pagePNG: Data?
+    private var pendingPNG: Data?
     private(set) var changingPage = false
     private(set) var settings: TranslationSettings
     private(set) var translatedBy: TranslationProvider?
@@ -196,13 +198,14 @@ final class Reader {
 
     var isSettingsPage: Bool { if case .settingsPage = source { true } else { false } }
     var device: CameraOption? { if case let .camera(device) = source { device } else { nil } }
+    var translationRegion: Region { savedRegion ?? region }
     var framing: Bool { !isSettingsPage && shot == nil && pending == nil && frame != nil }
     var visible: CGImage? { pending ?? shot ?? frame }
     var readingPageVisible: Bool { pending == nil && (isSettingsPage || shot != nil) }
     var canToggleImmersion: Bool { readingPageVisible && canSwitch && failure == nil }
     private var idle: Bool { !busy && !changingPage && !importing && !requestingCamera && sheet == nil && notice == nil }
     var canSwitch: Bool { idle && pending == nil }
-    var canPerformTranslation: Bool { idle && !isSettingsPage && savedRegion == nil && visible != nil }
+    var canPerformTranslation: Bool { idle && !isSettingsPage && visible != nil }
     var canTranslate: Bool { canPerformTranslation && pending == nil }
     var hasText: Bool { !lines.isEmpty || silent }
     var nextPage: NextPage? {
@@ -374,6 +377,7 @@ final class Reader {
         previous = hasText
         selectedEntry = nil
         shot = nil
+        pagePNG = nil
         failure = nil
         timings = ""
     }
@@ -389,45 +393,65 @@ final class Reader {
         guard let crop = shot ?? frame.flatMap({ Frame.crop($0, to: selection) }) else {
             notice = "选区太小，请重新框选。"; return
         }
-        if confirmed { send(crop) }
-        else { pending = crop }
+        if savedRegion != nil || !confirmed {
+            pending = crop
+            pendingPNG = shot == nil ? nil : pagePNG
+        } else {
+            send(crop, png: pagePNG)
+        }
     }
 
-    func cancelPreview() { pending = nil }
+    func cancelPreview() {
+        pending = nil
+        pendingPNG = nil
+    }
 
     private func revokeApproval() {
         confirmed = false
         pending = nil
+        pendingPNG = nil
     }
 
     private func approve() {
         guard let pending else { return }
         confirmed = true
+        let png = pendingPNG
         self.pending = nil
-        send(pending)
+        pendingPNG = nil
+        send(pending, png: png)
     }
 
-    private func send(_ image: CGImage) {
+    private func send(_ image: CGImage, png: Data? = nil) {
         shot = image
+        pagePNG = png
         selectedEntry = nil
         previous = hasText
         failure = nil
         timings = ""
         busy = true
         ticket = UUID()
-        let id = ticket, mode = region, provider = settings.provider
+        let id = ticket, mode = translationRegion, provider = settings.provider
         translatedBy = provider
         let translator = makeTranslator(settings, readingOrder)
         let start = ContinuousClock.now
         request = Task { [weak self] in
             do {
-                guard let png = await Task.detached(priority: .userInitiated, operation: { Frame.png(image) }).value
-                else { throw TranslationError.incomplete }
+                let data: Data
+                if let png {
+                    data = png
+                } else {
+                    guard let encoded = await Task.detached(priority: .userInitiated,
+                                                            operation: { Frame.png(image) }).value
+                    else { throw TranslationError.incomplete }
+                    data = encoded
+                }
                 try Task.checkCancellation()
-                let page = try await translator.translate(png: png, region: mode) { [weak self] line in
+                guard let self, self.ticket == id else { return }
+                self.pagePNG = data
+                let page = try await translator.translate(png: data, region: mode) { [weak self] line in
                     await self?.append(line, id: id, start: start)
                 }
-                guard let self, self.ticket == id else { return }
+                guard self.ticket == id else { return }
                 if page == .silent {
                     self.lastImage = image
                     self.lines = []
@@ -437,7 +461,7 @@ final class Reader {
                 }
                 self.timings += "完成 " + Self.elapsed(start)
                 // Persist only a complete reply, using the exact uploaded PNG, never the live frame.
-                let entry = try? await self.store.save(png: png, page: page, region: mode)
+                let entry = try? await self.store.save(png: data, page: page, region: mode)
                 guard self.ticket == id else { return }
                 if let entry {
                     self.selectedEntry = entry
@@ -515,7 +539,7 @@ final class Reader {
         defer { changingPage = false }
         let result = try? await store.read(entry)
         guard key == connection, !Task.isCancelled else { return }
-        guard let (image, content) = result else {
+        guard let stored = result else {
             notice = "书页文件已移动或损坏，无法打开。"
             await refreshPages()
             return
@@ -525,10 +549,11 @@ final class Reader {
         else { clearPage() }
         immersive = keepImmersion
         selectedEntry = entry
-        savedRegion = content.region
-        shot = image
-        lines = content.lines
-        silent = content.silent
+        savedRegion = stored.content.region
+        shot = stored.image
+        pagePNG = stored.png
+        lines = stored.content.lines
+        silent = stored.content.silent
     }
 
     func trashPage(_ entry: PageStore.Entry) async {
@@ -598,6 +623,8 @@ final class Reader {
         selectedEntry = nil
         savedRegion = nil
         shot = nil
+        pagePNG = nil
+        pendingPNG = nil
         lastImage = nil
         lines = []
         lineFocus = LineFocus()

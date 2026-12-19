@@ -45,10 +45,11 @@ struct SpeechTests {
     private let name = UUID().uuidString
     private let engine = SimulatedSpeech()
 
-    private func withReader(_ run: @MainActor (Reader, UserDefaults) async throws -> Void) async throws {
+    private func withReader(_ store: PageStore? = nil,
+                            _ run: @MainActor (Reader, UserDefaults) async throws -> Void) async throws {
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        let reader = Reader(defaults: defaults, speechEngine: engine)
+        let reader = Reader(defaults: defaults, store: store ?? PageStore(), speechEngine: engine)
         reader.speechSettings.gap = SentenceGap(seconds: 0)
         try await run(reader, defaults)
     }
@@ -326,9 +327,10 @@ struct SpeechTests {
             Line(3, .single, nil, "ドン", "咚", kind: .sound),
             Line(4, .single, nil, "またね", "再见")
         ]
-        let entry = try await PageStore(directory: folder).save(
+        let store = PageStore(directory: folder)
+        let entry = try await store.save(
             png: #require(Frame.png(Example.image)), page: .lines(lines), region: .single)
-        try await withReader { reader, _ in
+        try await withReader(store) { reader, _ in
             reader.togglePageReading()
             let stale = try #require(engine.current)
             await reader.openPage(entry)
@@ -339,7 +341,7 @@ struct SpeechTests {
             reader.togglePageReading()
             for _ in 0..<4 { engine.finish() }
             #expect(engine.requests.dropFirst().map(\.text) == ["きょう","きょう","またね","またね"])
-            #expect(reader.speech.target == nil && !reader.busy && !reader.canPerformTranslation)
+            #expect(reader.speech.target == nil && !reader.busy && reader.canPerformTranslation)
             reader.listen(to: 3)
             #expect(engine.requests.last?.text == "ドン")
             reader.speechSettings.includeSounds = true
