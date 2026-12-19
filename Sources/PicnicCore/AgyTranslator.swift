@@ -54,23 +54,37 @@ struct AgyTranslator {
         }
     }
 
+    private static func values(_ option: JSONObject?) -> [String] {
+        let items = option?["options"] as? [JSONObject] ?? []
+        return items.compactMap { item in
+            let value = (item["value"] as? String) ?? (item["id"] as? String)
+            return value.flatMap { $0.isEmpty ? nil : $0 }
+        }
+    }
+
+    private static func reported(_ option: JSONObject?) -> Set<String> {
+        var result = Set(values(option))
+        if let current = option?["currentValue"] as? String, !current.isEmpty { result.insert(current) }
+        return result
+    }
+
     private static func extractModels(_ session: JSONObject) -> [ModelOption] {
-        if let models = session["models"] as? JSONObject, let list = models["availableModels"] as? [JSONObject] {
-            let parsed = list.compactMap { item -> ModelOption? in
-                guard let id = item["modelId"] as? String, !id.isEmpty else { return nil }
-                return ModelOption(id: id, displayName: item["name"] as? String)
-            }
-            if !parsed.isEmpty { return parsed }
+        let options = session["configOptions"] as? [JSONObject] ?? []
+        let model = options.first { $0["id"] as? String == "model" }
+        let families = reported(model)
+        let levels = reported(options.first { $0["id"] as? String == "thought_level" })
+
+        // Join actual full IDs to both ACP selectors. Never infer levels from a suffix alone.
+        let models = session["models"] as? JSONObject
+        let list = models?["availableModels"] as? [JSONObject] ?? []
+        var seen = Set<String>()
+        let entries = list.compactMap { item -> ModelOption? in
+            guard let id = item["modelId"] as? String, !id.isEmpty, seen.insert(id).inserted else { return nil }
+            let matches = families.filter { family in levels.contains { family + "-" + $0 == id } }
+            let family = !families.contains(id) && matches.count == 1 ? matches.first : nil
+            return ModelOption(id: id, displayName: item["name"] as? String, agyFamily: family)
         }
-        if let options = session["configOptions"] as? [JSONObject],
-           let modelOption = options.first(where: { $0["id"] as? String == "model" }),
-           let choices = modelOption["options"] as? [JSONObject] {
-            return choices.compactMap { item in
-                guard let id = (item["value"] as? String) ?? (item["id"] as? String), !id.isEmpty else { return nil }
-                return ModelOption(id: id, displayName: item["name"] as? String)
-            }
-        }
-        return []
+        return entries.isEmpty ? values(model).map { ModelOption(id: $0) } : entries
     }
 
     /// agy acp exposes family and thinking level separately. Changing family
@@ -80,23 +94,42 @@ struct AgyTranslator {
         let config = settings.agy
         let modelID = config.trimmedModelID
         guard !modelID.isEmpty else { return }
-        let available = Self.extractModels(session).map(\.id)
-        guard available.contains(modelID) else { throw TranslationError.model }
+        guard let entry = Self.extractModels(session).first(where: { $0.id == modelID })
+        else { throw TranslationError.model }
 
         var options = session["configOptions"] as? [JSONObject] ?? []
-        var targets = [("model", config.agyFamily)]
-        if let level = config.agyEffort { targets.append(("thought_level", level)) }
-        func current(_ key: String) -> String? {
-            options.first { $0["id"] as? String == key }?["currentValue"] as? String
+        func option(_ key: String) -> JSONObject? {
+            options.first { $0["id"] as? String == key }
         }
-        for (index, (key, value)) in targets.enumerated() {
-            if current(key) == value { continue }
-            let result = try await channel.request(3 + index, "session/set_config_option",
+        func current(_ key: String) -> String? {
+            option(key)?["currentValue"] as? String
+        }
+        func select(_ key: String, _ value: String, requestID: Int) async throws {
+            if current(key) == value { return }
+            let result = try await channel.request(requestID, "session/set_config_option",
                                                    ["sessionId": id, "configId": key, "value": value])
             guard let updated = result["configOptions"] as? [JSONObject] else { throw TranslationError.model }
             options = updated
+            guard current(key) == value else { throw TranslationError.model }
         }
-        guard targets.allSatisfy({ current($0.0) == $0.1 }) else { throw TranslationError.model }
+
+        // The starting family may not offer a level that another family exposes. Only
+        // try a unique advertised family, then check its updated selector before sending.
+        let models = Self.reported(option("model"))
+        var family = entry.agyFamily ?? entry.id
+        if !models.contains(family), !Self.values(option("model")).isEmpty {
+            let candidates = models.filter { modelID.hasPrefix($0 + "-") }
+            guard candidates.count == 1, let candidate = candidates.first else { throw TranslationError.model }
+            family = candidate
+        }
+        try await select("model", family, requestID: 3)
+        if family != modelID {
+            let levels = Self.reported(option("thought_level"))
+            guard let level = levels.first(where: { family + "-" + $0 == modelID })
+            else { throw TranslationError.model }
+            try await select("thought_level", level, requestID: 4)
+        }
+        guard current("model") == family else { throw TranslationError.model }
     }
 
     private func prompt(channel: ACPChannel, id: String, png: Data, region: Region,

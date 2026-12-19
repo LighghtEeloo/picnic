@@ -37,21 +37,12 @@ struct CodexTranslator {
 
             if !modelID.isEmpty || !effort.isEmpty {
                 let catalog = try await listModels(channel: channel)
-                if !modelID.isEmpty {
-                    guard let entry = catalog.first(where: { $0.matches(modelID) }) else {
-                        throw TranslationError.model
-                    }
-                    guard entry.option.supportsImage else { throw TranslationError.incompatible }
-                    if !effort.isEmpty, !entry.option.supportedEfforts.isEmpty,
-                       !entry.option.supportedEfforts.contains(effort) {
-                        throw TranslationError.model
-                    }
-                } else if let defaultEntry = catalog.first(where: \.isDefault) ?? catalog.first(where: { !$0.hidden }) {
-                    guard defaultEntry.option.supportsImage else { throw TranslationError.incompatible }
-                    if !entrySupportsEffort(defaultEntry.option, effort: effort) {
-                        throw TranslationError.model
-                    }
-                }
+                let entry = modelID.isEmpty ? catalog.first(where: \.isDefault)
+                    : catalog.first { $0.matches(modelID) }
+                guard let entry else { throw TranslationError.model }
+                guard entry.option.supportsImage else { throw TranslationError.incompatible }
+                guard effort.isEmpty || entry.option.supportedEfforts.contains(effort)
+                else { throw TranslationError.model }
             }
 
             try Task.checkCancellation()
@@ -172,10 +163,6 @@ struct CodexTranslator {
                 throw TranslationError.incomplete
             }
         }
-    }
-
-    private func entrySupportsEffort(_ option: ModelOption, effort: String) -> Bool {
-        effort.isEmpty || option.supportedEfforts.isEmpty || option.supportedEfforts.contains(effort)
     }
 
     private struct CatalogEntry {

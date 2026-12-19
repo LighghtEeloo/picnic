@@ -91,7 +91,7 @@ private let initialize = """
 read -r hello
 printf '%s\\n' '{"id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}}}}'
 read -r session
-printf '%s\\n' '{"id":2,"result":{"sessionId":"ok","models":{"availableModels":[{"modelId":"gemini-4-neon-low"}]},"configOptions":[{"id":"model","currentValue":"gemini-4-neon"},{"id":"thought_level","currentValue":"low"}]}}'
+printf '%s\\n' '{"id":2,"result":{"sessionId":"ok","models":{"availableModels":[{"modelId":"gemini-4-neon-low"}]},"configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon"},{"value":"gemini-4-hydrogen"}]},{"id":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"}]}]}}'
 read -r prompt
 """
 private let update = """
@@ -293,8 +293,15 @@ func liveSample() async throws {
         "app-server", "--listen", "stdio://", "-c", "analytics.enabled=false",
         "--enable", "fast_mode", "--disable", "web_search", "--strict-config"
     ])
-    settings.codex.effort = "max"
-    #expect(throws: TranslationError.parameters) { try settings.arguments() }
+    settings.codex.effort = "future-v2"
+    _ = try settings.arguments()
+    for bad in ["--help", "a b", "x\ny", "a;echo"] {
+        settings.codex.effort = bad
+        #expect(throws: TranslationError.parameters) { try settings.arguments() }
+        settings.claude.effort = bad
+        #expect(throws: TranslationError.parameters) { try settings.arguments(for: .claude) }
+    }
+    settings.claude.effort = ""
     settings.codex.effort = "low"
     for bad in ["--model gpt-5.4", "-c sandbox=danger", "--dangerously-bypass-approvals-and-sandbox",
                 "--strict-config --strict-config", "--enable a --enable a", "--enable bad;sh"] {
@@ -331,98 +338,60 @@ func liveSample() async throws {
     }
 }
 
-@Test func modelPickerChoicesAndFallbacks() {
-    // agy folds level suffixes into families and offers only the reported levels.
-    let agyCatalog = TranslationProvider.agy.choices(from: [
-        ModelOption(id: "gemini-4-neon-low"), ModelOption(id: "gemini-4-neon-high"),
-        ModelOption(id: "gemini-4-hydrogen-medium"), ModelOption(id: "carbon")
-    ])
-    #expect(agyCatalog.map(\.id) == ["", "gemini-4-neon", "gemini-4-hydrogen", "carbon"])
-    #expect(agyCatalog.map(\.label) == ["账号默认", "gemini-4-neon", "gemini-4-hydrogen", "carbon"])
-    #expect(agyCatalog.map(\.efforts) == [[], ["low", "high"], ["medium"], []])
-    // The account default leaves the level to the session; a listed family needs one of its levels.
-    #expect(TranslationProvider.agy.effortOptions(for: agyCatalog[0]) == [""])
-    #expect(TranslationProvider.agy.effortOptions(for: agyCatalog[1]) == ["low", "high"])
-    #expect(TranslationProvider.agy.effortOptions(for: agyCatalog[3]) == [""])
-    #expect(TranslationProvider.agy.effortOptions(for: nil) == TranslationProvider.agy.effortLevels)
-    // Before any catalog, built-in providers offer only the account default.
-    for provider in TranslationProvider.allCases where provider != .custom {
-        #expect(provider.choices(from: []).map(\.id) == [""])
+@Test func modelPickerUsesOnlyReportedEfforts() {
+    for provider in [TranslationProvider.agy, .codex, .claude] {
+        let catalog = provider.choices(from: [])
+        #expect(catalog.map(\.id) == [""])
+        #expect(catalog[0].efforts.isEmpty)
     }
-
-    var settings = TranslationSettings(provider: .agy)
-    #expect(settings.pickedModel == "" && settings.pickedEffort == "")
-    #expect(settings.issue(in: agyCatalog) == nil)
-    // A family without the current level falls back to its lowest level, never a pricier one.
-    settings.pick(agyCatalog[2])
-    #expect(settings.agy.modelID == "gemini-4-hydrogen-medium")
-    settings.pick(agyCatalog[1])
-    #expect(settings.agy.modelID == "gemini-4-neon-low")
-    settings.pick(effort: "high")
-    #expect(settings.agy.modelID == "gemini-4-neon-high")
-    settings.pick(agyCatalog[3])
-    #expect(settings.agy.modelID == "carbon" && settings.issue(in: agyCatalog) == nil)
-    settings.pick(agyCatalog[0])
-    #expect(settings.agy.modelID == "" && settings.issue(in: agyCatalog) == nil)
-    settings.agy.modelID = "custom-model"
-    settings.pick(effort: "xhigh")
-    #expect(settings.agy.modelID == "custom-model-xhigh")
-    for (id, expected) in [("gemini-4-hydrogen-high", ModelIssue.unsupportedEffort),
-                           ("gemini-4-neon", .unsupportedEffort), ("carbon-low", .unsupportedEffort),
-                           ("gemini-4-argon-low", .unavailable), ("custom-model-xhigh", .unavailable)] {
-        settings.agy.modelID = id
-        #expect(settings.issue(in: agyCatalog) == expected)
-    }
-
-    // The Codex catalog keeps the account default first and drops levels the command line would reject.
-    let codexCatalog = TranslationProvider.codex.choices(from: [
-        ModelOption(id: "gpt-5.4", displayName: "GPT-5.4", supportedEfforts: ["minimal", "low", "medium", "high"]),
-        ModelOption(id: "gpt-5.4-mini", displayName: "", supportedEfforts: [])
+    let catalog = TranslationProvider.codex.choices(from: [
+        ModelOption(id: "first", displayName: "First", supportedEfforts: ["minimal", "NEW", "", "minimal"]),
+        ModelOption(id: "second", displayName: "", supportedEfforts: []),
+        ModelOption(id: "third", supportedEfforts: ["NEW"])
     ])
-    #expect(codexCatalog.map(\.id) == ["", "gpt-5.4", "gpt-5.4-mini"])
-    #expect(codexCatalog.map(\.label) == ["账号默认", "GPT-5.4", "gpt-5.4-mini"])
-    #expect(TranslationProvider.codex.effortOptions(for: codexCatalog[1]) == ["", "low", "medium", "high"])
-    #expect(TranslationProvider.codex.effortOptions(for: codexCatalog[2]) == ["", "low", "medium", "high", "xhigh"])
-
-    settings.provider = .codex
-    settings.codex.effort = "xhigh"
-    #expect(settings.issue(in: codexCatalog) == nil)
-    // An unsupported level returns to the account default rather than another level.
-    settings.pick(codexCatalog[1])
-    #expect(settings.codex.modelID == "gpt-5.4" && settings.codex.effort == "")
-    settings.pick(effort: "high")
-    settings.pick(codexCatalog[2])
-    #expect(settings.codex.modelID == "gpt-5.4-mini" && settings.codex.effort == "high")
-    settings.pick(codexCatalog[0])
-    #expect(settings.codex.modelID == "" && settings.codex.effort == "high")
-    settings.codex.modelID = "gpt-5.4"
-    settings.codex.effort = "xhigh"
-    #expect(settings.issue(in: codexCatalog) == .unsupportedEffort)
-    settings.codex.modelID = "gpt-9"
-    settings.codex.effort = ""
-    #expect(settings.issue(in: codexCatalog) == .unavailable)
-
-    // Claude Code has no catalog; its account default and custom IDs offer every level.
-    #expect(TranslationProvider.claude.choices(from: []).map(\.label) == ["账号默认"])
-    #expect(TranslationProvider.claude.effortOptions(for: TranslationProvider.claude.choices(from: [])[0])
-            == ["", "low", "medium", "high", "xhigh", "max"])
-    #expect(TranslationProvider.claude.effortOptions(for: nil) == ["", "low", "medium", "high", "xhigh", "max"])
+    #expect(catalog.map(\.label) == ["账号默认", "First", "second", "third"])
+    #expect(catalog.map(\.efforts) == [[], ["minimal", "NEW"], [], ["NEW"]])
+    var settings = TranslationSettings(provider: .codex)
+    settings.pick(catalog[1], keeping: "NEW")
+    #expect(settings.issue(in: catalog) == nil)
+    settings.pick(catalog[3], keeping: settings.codex.effort)
+    #expect(settings.codex.effort == "NEW")
+    settings.pick(catalog[0], keeping: settings.codex.effort)
+    #expect(settings.codex.modelID.isEmpty && settings.codex.effort.isEmpty)
+    settings.pick(catalog[2], keeping: "NEW")
+    #expect(settings.codex.effort.isEmpty)
+    settings.codex.effort = "NEW"
+    #expect(settings.issue(in: catalog) == .unsupportedEffort)
+    settings.codex.modelID = "missing"
+    #expect(settings.issue(in: catalog) == .unavailable)
+    settings.provider = .claude
+    settings.claude = ProviderConfig(modelID: "custom", effort: "manual")
+    settings.pick(TranslationProvider.claude.choices(from: [])[0], keeping: "manual")
+    #expect(settings.claude == ProviderConfig())
 }
 
 @Test func modelLabelsPreserveIdentifiers() {
-    let families = ["gemini-4-neon", "gemini-helium", "Vendor-v2-MiXeD"]
-    for family in families {
+    for family in ["gemini-4-neon", "gemini-helium", "Vendor-v2-MiXeD"] {
         let choices = TranslationProvider.agy.choices(from: [
-            ModelOption(id: family + "-high", displayName: "Example (High)"),
-            ModelOption(id: family + "-low", displayName: "Example (Low)")
+            ModelOption(id: family + "-new-level", agyFamily: family),
+            ModelOption(id: family + "-low", agyFamily: family),
+            ModelOption(id: "plain-high")
         ])
-        #expect(choices.map(\.label) == ["账号默认", family])
+        #expect(choices.map(\.label) == ["账号默认", family, "plain-high"])
+        #expect(choices.map(\.efforts) == [[], ["new-level", "low"], []])
         var settings = TranslationSettings(provider: .agy)
-        settings.pick(choices[1])
-        #expect(settings.label == "agy · " + family + " · Low")
-        settings.pick(effort: "high")
-        #expect(settings.agy.modelID == family + "-high")
-        #expect(settings.label == "agy · " + family + " · High")
+        settings.pick(choices[1], keeping: "unknown")
+        #expect(settings.issue(in: choices) == .missingEffort)
+        settings.pick(choices[1], keeping: "new-level")
+        #expect(settings.agy.modelID == family + "-new-level")
+        #expect(settings.label == "agy · " + family + "-new-level")
+        #expect(settings.choice(in: choices) == choices[1])
+        #expect(settings.effort(for: settings.choice(in: choices)) == "new-level")
+        #expect(settings.issue(in: choices) == nil)
+        settings.pick(choices[2], keeping: "low")
+        #expect(settings.agy.modelID == "plain-high" && settings.issue(in: choices) == nil)
+        settings.pick(choices[0])
+        #expect(settings.agy.modelID.isEmpty && settings.issue(in: choices) == nil)
     }
 }
 
@@ -510,7 +479,7 @@ func liveSample() async throws {
     // Expect the family first, followed by the effort, and only then an image.
     let config = #"""
     case "$prompt" in *gemini-4-hydrogen*) ;; *) exit 4;; esac
-    echo '{"id":3,"result":{"configOptions":[{"id":"model","currentValue":"gemini-4-hydrogen"},{"id":"thought_level","currentValue":"high"}]}}'
+    echo '{"id":3,"result":{"configOptions":[{"id":"model","currentValue":"gemini-4-hydrogen"},{"id":"thought_level","currentValue":"high","options":[{"value":"high"},{"value":"medium"}]}]}}'
     read -r level
     case "$level" in *medium*) ;; *) exit 5;; esac
     echo '{"id":4,"result":{"configOptions":[{"id":"model","currentValue":"gemini-4-hydrogen"},{"id":"thought_level","currentValue":"medium"}]}}'
@@ -522,6 +491,9 @@ func liveSample() async throws {
     let reply = "\n" + update + "\necho '{\"id\":5,\"result\":{\"stopReason\":\"end_turn\"}}'"
     let page = try await mock(prefix + "\n" + config + reply, settings: settings)
     #expect(page == .lines([Line(1, .right, "右上", "海だ", "是海")]))
+    // Only the new family reports medium. The catalog keeps its full ID until the switch.
+    let late = prefix.replacingOccurrences(of: #""value":"medium""#, with: #""value":"other""#)
+    #expect(try await mock(late + "\n" + config + reply, settings: settings) == page)
     await #expect(throws: TranslationError.model) { try await mock(initialize, settings: settings) }
 
     // An empty model ID keeps the session's own model and level: the image follows without set_config_option.
@@ -534,11 +506,36 @@ func liveSample() async throws {
     settings.agy.modelID = "gemini-4-hydrogen-medium"
     let wrong = config.replacingOccurrences(of: #""currentValue":"medium""#, with: #""currentValue":"high""#)
     await #expect(throws: TranslationError.model) { try await mock(prefix + "\n" + wrong + reply, settings: settings) }
+    let removed = config.replacingOccurrences(of: #""value":"medium""#, with: #""value":"other""#)
+    await #expect(throws: TranslationError.model) { try await mock(prefix + "\n" + removed + reply, settings: settings) }
+    let absent = config.replacingOccurrences(of: #""options":[{"value":"high"},{"value":"medium"}]"#,
+                                              with: #""options":[]"#)
+    await #expect(throws: TranslationError.model) { try await mock(prefix + "\n" + absent + reply, settings: settings) }
+}
+
+@Test func agyRequiresEvidenceForBothFamilyAndEffort() async throws {
+    let base = initialize.replacingOccurrences(of: "gemini-4-neon-low", with: "gemini-4-neon-future-v2")
+    let opaque = try await mockModels(base)
+    #expect(opaque.first?.agyFamily == nil)
+    let reported = base.replacingOccurrences(of: #""value":"medium""#, with: #""value":"future-v2""#)
+    let catalog = try await mockModels(reported)
+    let choices = TranslationProvider.agy.choices(from: catalog)
+    #expect(choices.map(\.id) == ["", "gemini-4-neon"])
+    #expect(choices[1].efforts == ["future-v2"])
+    let literal = reported.replacingOccurrences(of: #""value":"gemini-4-hydrogen""#,
+                                                with: #""value":"gemini-4-neon-future-v2""#)
+    let exact = try await mockModels(literal)
+    #expect(exact.first?.agyFamily == nil)
 }
 
 @Test func agyCatalogStrictFramingAndProviderFallback() async throws {
     let models = try await mockModels(initialize)
     #expect(models.map(\.id) == ["gemini-4-neon-low"])
+    #expect(models.first?.agyFamily == "gemini-4-neon")
+    let opaque = initialize.replacingOccurrences(of: "gemini-4-neon-low", with: "plain-low")
+    let ungrouped = try await mockModels(opaque)
+    #expect(ungrouped.first?.agyFamily == nil)
+    #expect(TranslationProvider.agy.choices(from: ungrouped).map(\.id) == ["", "plain-low"])
 
     // Non-JSON startup output on stdout is rejected immediately.
     await #expect(throws: TranslationError.protocolError) {
@@ -601,6 +598,19 @@ func liveSample() async throws {
     settings.codex.effort = "low"
     let explicitPage = try await mock(codexScript, settings: settings)
     #expect(explicitPage == .lines([Line(1, .right, "右上", "海だ", "是海")]))
+
+    // Unknown future levels are valid only when advertised by the selected model.
+    let future = codexScript.replacingOccurrences(of: #""reasoningEffort":"low""#,
+                                                 with: #""reasoningEffort":"future-v2""#)
+        .replacingOccurrences(of: "read -r turnReq", with: "read -r turnReq\ncase \"$turnReq\" in *future-v2*) ;; *) exit 8;; esac")
+    settings.codex.effort = "future-v2"
+    #expect(try await mock(future, settings: settings) == defaultPage)
+    let missing = future.replacingOccurrences(of: "supportedReasoningEfforts", with: "omitted")
+    await #expect(throws: TranslationError.model) { try await mock(missing, settings: settings) }
+    settings.codex.modelID = ""
+    let noDefault = future.replacingOccurrences(of: #""isDefault":true"#, with: #""isDefault":false"#)
+    await #expect(throws: TranslationError.model) { try await mock(noDefault, settings: settings) }
+    settings.codex.modelID = "gpt-5.4"
 
     // Unsupported effort or missing model fails before thread/start.
     settings.codex.effort = "xhigh"
@@ -697,9 +707,9 @@ func liveSample() async throws {
     // Provider-specific error messages and labels reflect the active CLI.
     settings.claude.modelID = "sonnet"
     settings.claude.effort = "low"
-    #expect(settings.label == "Claude · sonnet · Low")
+    #expect(settings.label == "Claude · sonnet · low")
     settings.claude.modelID = "claude-opus-4-1"
-    #expect(settings.label == "Claude · claude-opus-4-1 · Low")
+    #expect(settings.label == "Claude · claude-opus-4-1 · low")
     #expect(TranslationSettings(provider: .agy).label == "agy · 默认")
     #expect(TranslationSettings(provider: .agy).targetSummary == "Antigravity  ·  默认模型")
     #expect(TranslationError.auth.message(for: .claude).contains("claude"))

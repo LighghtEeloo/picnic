@@ -58,8 +58,13 @@ struct AgentSettings: View {
     }
 
     private var choices: [ModelChoice] { catalog ?? provider.choices(from: remembered?.models ?? []) }
-    private var matchedChoice: ModelChoice? { choices.first { $0.id == draft.pickedModel } }
-    private var issue: ModelIssue? { catalog.flatMap(draft.issue(in:)) }
+    private var matchedChoice: ModelChoice? { draft.choice(in: choices) }
+    private var issue: ModelIssue? {
+        if let catalog { return draft.issue(in: catalog) }
+        guard !customizing, matchedChoice?.requiresEffort == true, draft.effort(for: matchedChoice).isEmpty
+        else { return nil }
+        return .missingEffort
+    }
 
     private var modelProblem: String? {
         if case let .failed(message) = catalogState { return message }
@@ -76,14 +81,13 @@ struct AgentSettings: View {
                     editingModel = true
                 case let .choice(id):
                     customizing = false
-                    if let choice = choices.first(where: { $0.id == id }) { draft.pick(choice) }
+                    if let choice = choices.first(where: { $0.id == id }) {
+                        let effort = draft.effort(for: matchedChoice)
+                        draft.pick(choice, keeping: effort)
+                    }
                 }
             }
         )
-    }
-
-    private var effortBinding: Binding<String> {
-        Binding(get: { draft.pickedEffort }, set: { draft.pick(effort: $0) })
     }
 
     var body: some View {
@@ -206,7 +210,10 @@ struct AgentSettings: View {
             }
             .pickerStyle(.menu).labelsHidden().fixedSize()
             if modelItem.wrappedValue == .custom {
-                TextField(provider.modelPlaceholder, text: $draft.active.modelID)
+                TextField(provider.modelPlaceholder, text: Binding(
+                    get: { active.modelID },
+                    set: { draft.active.modelID = $0; draft.active.effort = "" }
+                ))
                     .font(.body.monospaced()).focused($editingModel)
             } else {
                 Spacer()
@@ -226,18 +233,30 @@ struct AgentSettings: View {
     }
 
     private var effortRow: some View {
-        let options = provider.effortOptions(for: matchedChoice)
+        let choice = matchedChoice
+        let effort = draft.effort(for: choice)
         return HStack(spacing: 8) {
             Text("思考档位").frame(width: 76, alignment: .leading)
-            if options == [""] {
-                Text(matchedChoice?.id == "" ? "档位随账号默认" : "此模型不分思考档位").foregroundStyle(Color.muted)
-            } else {
-                Picker("思考档位", selection: effortBinding) {
-                    ForEach(options, id: \.self) { level in
-                        Text(TranslationProvider.effortLabel(level)).tag(level)
+            if provider == .claude && !active.trimmedModelID.isEmpty {
+                TextField("可选，手填值未经核对", text: $draft.active.effort).frame(width: 220)
+            } else if let choice, !choice.efforts.isEmpty {
+                Picker("思考档位", selection: Binding(
+                    get: { effort }, set: { draft.pick(choice, keeping: $0) }
+                )) {
+                    Text(choice.requiresEffort ? "请选择" : "默认").tag("")
+                    if !effort.isEmpty && !choice.efforts.contains(effort) {
+                        Text("\(effort)（未列出）").tag(effort).disabled(true)
+                    }
+                    ForEach(choice.efforts, id: \.self) { level in
+                        Text(level).tag(level)
                     }
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.menu).labelsHidden().fixedSize()
+            } else if !effort.isEmpty {
+                Text("\(effort)（已保存，未核对）").foregroundStyle(Color.muted)
+                Button("清除") { draft.active.effort = "" }
+            } else {
+                Text(active.trimmedModelID.isEmpty ? "档位随账号默认" : "未读取到可选档位").foregroundStyle(Color.muted)
             }
             Spacer()
         }
@@ -288,11 +307,11 @@ struct AgentSettings: View {
             return "ACP  →  " + (model.isEmpty ? "默认模型  ·  默认档位" : model)
         case .codex:
             let m = model.isEmpty ? "默认模型" : model
-            let e = active.effort.isEmpty ? "默认档位" : TranslationProvider.effortLabel(active.effort)
+            let e = active.effort.isEmpty ? "默认档位" : active.effort
             return "App Server  →  \(m)  ·  \(e)"
         case .claude:
             let m = model.isEmpty ? "默认模型" : model
-            let e = active.effort.isEmpty ? "默认档位" : TranslationProvider.effortLabel(active.effort)
+            let e = active.effort.isEmpty ? "默认档位" : active.effort
             return "Stream JSON  →  \(m)  ·  \(e)"
         }
     }

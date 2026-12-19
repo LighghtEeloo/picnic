@@ -150,10 +150,11 @@ E 和「阅读」菜单共用 `pageReadingCommand`，只在主阅读窗口有可
 新配置的 `provider` 为 `custom`，已有的服务选择保持不变。自定义命令不自动查找程序，不读取模型列表。
 三种内置服务的 `modelID` 与 `effort` 默认留空，由各 CLI 使用账号默认模型与档位；代码不内置模型 ID 或常用模型。
 Antigravity 模型留空时沿用 `session/new` 报告的当前模型与档位，不调用 `session/set_config_option`；指定模型时在 `session/prompt` 前核对 `configOptions`。
-Antigravity 与 Codex 支持不发图读取可用模型列表；Claude Code CLI 未提供离线目录查询，设置页只提供账号默认与自定义模型 ID。
-设置页把读到的目录整理为 `ModelChoice`，账号默认排在首位。Antigravity 按档位后缀合并为模型族，直接用模型族 ID 作为菜单标签。
-工具栏复用 `pickedModel` 和 `pickedEffort`，遵循[翻译设置的显示规则](DESIGN.md#看得懂改得动的翻译设置)。
-有档位的 Antigravity 模型族必须选择档位，选项只保留所选模型支持且命令行接受的值。
+设置页从 `ModelOption` 生成 `ModelChoice`，账号默认排在首位。菜单与工具栏遵循[翻译设置的显示规则](DESIGN.md#看得懂改得动的翻译设置)。
+Antigravity 用 ACP 的 `model` 和 `thought_level` 选项与当前值核对 `availableModels`。只有模型族和档位能唯一组合成已列出的完整 ID 时才分组，模型选择器中的原始 ID 优先。
+保存时保留完整 ID。切换模型后再按 `configOptions` 确认档位。若起始会话没有列出目标档位，可先选择唯一匹配的模型族，再用新会话选项核对完整 ID。
+Codex 按 `supportedReasoningEfforts` 的顺序展示档位。发送指定档位前必须从 `model/list` 确认支持，旧设置只指定档位时按 `isDefault` 核对。
+Claude Code 没有接入目录查询。自定义模型可以手填 `--effort` 的值，应用只校验标识符格式，留空省略该参数。
 
 `ModelCatalogStore` 把每个服务最近一次读到的原始 `ModelOption` 列表、读取时间和读取时的可执行文件与参数写入 `~/Library/Caches/Picnic/Models/<provider>.json`。
 设置页打开时载入这些记录，只采用与当前可执行文件和参数一致的那份，改动其一即不再采用。
